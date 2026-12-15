@@ -37,8 +37,8 @@ def crar_plato(request):
         'titulo': 'Nuevo plato',
     })
 
-def editar_plato(request, pk):
-    plato = get_object_or_404(Plato, pk=pk)
+def editar_plato(request, plato_id):
+    plato = get_object_or_404(Plato, id=plato_id)
     if request.method == 'POST':
         form = PlatoForm(request.POST, instance=plato)
         if form.is_valid():
@@ -54,9 +54,9 @@ def editar_plato(request, pk):
     })
 
 
-def toggle_activo_plato(request, pk):
+def toggle_activo_plato(request, plato_id):
     if request.method == 'POST':
-        plato = get_object_or_404(Plato, pk=pk)
+        plato = get_object_or_404(Plato, id=plato_id)
         plato.activo = not plato.activo
         plato.save(update_fields=['activo'])
         estado = 'activado' if plato.activo else 'desactivado'
