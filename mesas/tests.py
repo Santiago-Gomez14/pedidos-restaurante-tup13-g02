@@ -43,6 +43,18 @@ class MesaModeloTest(TestCase):
         with self.assertRaises(ValidationError):
             mesa.full_clean()
 
+    def test_numero_con_texto_es_invalido(self):
+        mesa = Mesa(numero='abc', capacidad=4)
+        with self.assertRaises(ValidationError) as contexto:
+            mesa.full_clean()
+        self.assertIn('numero', contexto.exception.message_dict)
+
+    def test_capacidad_con_texto_es_invalida(self):
+        mesa = Mesa(numero=4, capacidad='abc')
+        with self.assertRaises(ValidationError) as contexto:
+            mesa.full_clean()
+        self.assertIn('capacidad', contexto.exception.message_dict)
+
 
 class MesaServiciosTest(TestCase):
 
