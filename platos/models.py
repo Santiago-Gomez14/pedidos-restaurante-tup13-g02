@@ -43,6 +43,3 @@ class Plato(models.Model):
             self.nombre = self.nombre.strip()
         if not self.nombre:
             raise ValidationError({'nombre': 'El nombre del plato es obligatorio.'})
-        if self.precio is not None and self.precio <= 0:
-            raise ValidationError({'precio': 'El precio debe ser mayor a cero.'})
-
