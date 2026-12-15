@@ -8,18 +8,18 @@
 {% url 'platos:lista' as url_platos %}
 {% url 'pedidos:lista' as url_pedidos %}
 
-<h1 class="panel-titulo fw-bold">Panel del restaurante</h1>
+<h1 class="panel-titulo fw-bold mb-2">Panel del restaurante</h1>
 <p class="text-secondary mb-4">Gestioná mesas, platos y pedidos desde un solo lugar.</p>
 
 <section class="panel-portada rounded-4 p-4 p-lg-5 mb-4" aria-labelledby="titulo-portada">
     <div>
-        <h2 id="titulo-portada" class="display-6 fw-bold">Del salón a la cocina.</h2>
+        <h2 id="titulo-portada" class="panel-portada-titulo fw-bold mb-3">Del salón a la cocina.</h2>
         <p class="panel-portada-descripcion mb-0">Registrá lo que pide cada mesa y seguí la preparación hasta la entrega.</p>
 
         {% if url_pedidos or url_mesas %}
             <div class="d-flex flex-wrap gap-2 mt-4">
-                {% if url_pedidos %}<a class="btn btn-light" href="{{ url_pedidos }}">Ver pedidos</a>{% endif %}
-                {% if url_mesas %}<a class="btn btn-outline-light" href="{{ url_mesas }}">Ir a mesas</a>{% endif %}
+                {% if url_pedidos %}<a class="btn btn-light fw-semibold" href="{{ url_pedidos }}">Ver pedidos</a>{% endif %}
+                {% if url_mesas %}<a class="btn btn-outline-light fw-semibold" href="{{ url_mesas }}">Ir a mesas</a>{% endif %}
             </div>
         {% endif %}
     </div>
@@ -36,33 +36,13 @@
 
     <div class="row g-3">
         <div class="col-md-4">
-            <article class="card h-100 rounded-4">
-                <div class="card-body">
-                    <h3 class="h5 fw-bold">Mesas</h3>
-                    <p class="text-secondary">Consultá la capacidad y el estado de cada mesa.</p>
-                    {% if url_mesas %}<a href="{{ url_mesas }}">Ir a mesas</a>{% endif %}
-                </div>
-            </article>
+            {% include 'includes/acceso_inicio.html' with titulo='Mesas' descripcion='Consultá la capacidad y el estado de cada mesa.' icono='mesas' enlace=url_mesas accion='Ir a mesas' only %}
         </div>
-
         <div class="col-md-4">
-            <article class="card h-100 rounded-4">
-                <div class="card-body">
-                    <h3 class="h5 fw-bold">Platos</h3>
-                    <p class="text-secondary">Consultá el menú, sus categorías y precios.</p>
-                    {% if url_platos %}<a href="{{ url_platos }}">Ir a platos</a>{% endif %}
-                </div>
-            </article>
+            {% include 'includes/acceso_inicio.html' with titulo='Platos' descripcion='Consultá el menú, sus categorías y precios.' icono='platos' enlace=url_platos accion='Ir a platos' only %}
         </div>
-
         <div class="col-md-4">
-            <article class="card h-100 rounded-4">
-                <div class="card-body">
-                    <h3 class="h5 fw-bold">Pedidos</h3>
-                    <p class="text-secondary">Registrá pedidos y seguí su estado hasta la entrega.</p>
-                    {% if url_pedidos %}<a href="{{ url_pedidos }}">Ir a pedidos</a>{% endif %}
-                </div>
-            </article>
+            {% include 'includes/acceso_inicio.html' with titulo='Pedidos' descripcion='Registrá pedidos y seguí su estado hasta la entrega.' icono='pedidos' enlace=url_pedidos accion='Ir a pedidos' only %}
         </div>
     </div>
 </section>
