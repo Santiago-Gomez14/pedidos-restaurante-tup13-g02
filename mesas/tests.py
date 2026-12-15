@@ -91,6 +91,12 @@ class MesaVistasTest(TestCase):
         self.assertRedirects(respuesta, reverse('mesas:lista'))
         self.assertFalse(Mesa.objects.filter(pk=mesa.pk).exists())
 
+    def test_detalle_muestra_los_datos_de_la_mesa(self):
+        mesa = Mesa.objects.create(numero=4, capacidad=6)
+        respuesta = self.client.get(reverse('mesas:detalle', args=[mesa.pk]))
+        self.assertContains(respuesta, 'Mesa 4')
+        self.assertContains(respuesta, '6 personas')
+
     def test_detalle_de_mesa_inexistente_da_404(self):
         respuesta = self.client.get(reverse('mesas:detalle', args=[999]))
         self.assertEqual(respuesta.status_code, 404)
