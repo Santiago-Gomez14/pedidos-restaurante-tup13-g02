@@ -1,0 +1,28 @@
+{% extends 'base.html' %}
+
+{% block titulo %}{{ mesa }} | CornerUp!{% endblock %}
+
+{% block contenido %}
+<h1 class="panel-titulo fw-bold mb-4">{{ mesa }}</h1>
+
+<div class="card rounded-4 mb-4">
+    <div class="card-body">
+        <p><strong>Número:</strong> {{ mesa.numero }}</p>
+        <p><strong>Capacidad:</strong> {{ mesa.capacidad }} personas</p>
+        <p class="mb-0">
+            <strong>Estado:</strong>
+            {% if mesa.abierta %}
+                <span class="badge text-bg-success">Abierta</span>
+            {% else %}
+                <span class="badge text-bg-secondary">Cerrada</span>
+            {% endif %}
+        </p>
+    </div>
+</div>
+
+<div class="d-flex gap-2">
+    <a class="btn btn-primary" href="{% url 'mesas:editar' mesa.pk %}">Editar</a>
+    <a class="btn btn-outline-danger" href="{% url 'mesas:eliminar' mesa.pk %}">Dar de baja</a>
+    <a class="btn btn-link" href="{% url 'mesas:lista' %}">Volver al listado</a>
+</div>
+{% endblock %}
