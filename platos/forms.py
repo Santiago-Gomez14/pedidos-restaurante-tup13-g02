@@ -1,22 +1,21 @@
 from django import forms
 from .models import Plato
 
+
 class PlatoForm(forms.ModelForm):
     class Meta:
         model = Plato
-        fields = ['nombre', 'categoria', 'descripcion', 'precio', 'activo']
+        fields = ['nombre', 'categoria', 'precio', 'descripcion', 'activo']
+        help_texts = {
+            'precio': 'Ingresá el precio en pesos argentinos.',
+        }
         widgets = {
             'nombre': forms.TextInput(attrs={
                 'class': 'form-control',
-                'placeholder': 'Ej: Milanesa napolitana con fritas',
+                'placeholder': 'Ej: Milanesa napolitana',
             }),
             'categoria': forms.Select(attrs={
-                'class': 'forms-Select',
-            }),
-            'descripcion': forms.Textarea(attrs={
-                'class': 'form-control',
-                'rows': 3,
-                'placeholder': 'Ingredientes principales o detalle  del plato (opcional)',
+                'class': 'form-select',
             }),
             'precio': forms.NumberInput(attrs={
                 'class': 'form-control',
@@ -24,7 +23,21 @@ class PlatoForm(forms.ModelForm):
                 'min': '0.01',
                 'placeholder': '0.00',
             }),
+            'descripcion': forms.Textarea(attrs={
+                'class': 'form-control',
+                'rows': 3,
+                'placeholder': 'Ingredientes principales o detalle del plato (opcional)',
+            }),
             'activo': forms.CheckboxInput(attrs={
                 'class': 'form-check-input',
             }),
         }
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.fields['categoria'].empty_label = 'Elegí una categoría'
+        if self.is_bound:
+            for name, field in self.fields.items():
+                if self.errors.get(name):
+                    css = field.widget.attrs.get('class', '')
+                    field.widget.attrs['class'] = f'{css} is-invalid'.strip()
