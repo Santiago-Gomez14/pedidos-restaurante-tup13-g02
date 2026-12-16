@@ -25,10 +25,15 @@ def crear_pedidos(mesa, cantidades):
     if not elegidos:
         raise ValidationError('Elegí al menos un plato.')
 
-    platos = Plato.objects.filter(pk__in=elegidos, activo=True)
-    platos_por_id = {plato.pk: plato for plato in platos}
+    platos_por_id = {plato.pk: plato for plato in Plato.objects.filter(pk__in=elegidos)}
+    no_disponibles = [plato.nombre for plato in platos_por_id.values() if not plato.activo]
+    if no_disponibles:
+        raise ValidationError(
+            f'Ya no está disponible: {", ".join(no_disponibles)}. '
+            'Sacalo del pedido y volvé a enviarlo.'
+        )
     if len(platos_por_id) != len(elegidos):
-        raise ValidationError('Hay platos que no están disponibles en el menú.')
+        raise ValidationError('Hay platos que ya no existen en el menú.')
 
     pedidos = []
     with transaction.atomic():

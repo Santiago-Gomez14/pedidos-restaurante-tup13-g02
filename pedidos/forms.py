@@ -27,4 +27,11 @@ class TomaPedidoForm(forms.Form):
         for nombre_campo, cantidad in self.cleaned_data.items():
             plato_id = int(nombre_campo.removeprefix('plato_'))
             resultado[plato_id] = cantidad or 0
+
+        for nombre_campo, valor in self.data.items():
+            if nombre_campo.startswith('plato_') and nombre_campo not in self.fields:
+                plato_id = nombre_campo.removeprefix('plato_')
+                if plato_id.isdigit() and valor.strip().isdigit():
+                    resultado[int(plato_id)] = int(valor)
         return resultado
+    

@@ -153,3 +153,21 @@ class EliminarMesaConPedidosTest(DatosDePrueba):
         with self.assertRaises(ValidationError):
             eliminar_mesa(self.mesa)
         self.assertTrue(Mesa.objects.filter(pk=self.mesa.pk).exists())
+
+class PlatoDesactivadoTest(DatosDePrueba):
+
+    def test_servicio_nombra_el_plato_no_disponible(self):
+        with self.assertRaisesMessage(ValidationError, 'Ya no está disponible: Locro'):
+            crear_pedidos(self.mesa, {self.ravioles.pk: 1, self.no_disponible.pk: 1})
+        self.assertEqual(Pedido.objects.count(), 0)
+
+    def test_plato_desactivado_despues_de_abrir_el_formulario(self):
+        self.flan.activo = False
+        self.flan.save()
+        respuesta = self.client.post(
+            reverse('pedidos:crear') + f'?mesa={self.mesa.pk}',
+            {f'plato_{self.ravioles.pk}': 1, f'plato_{self.flan.pk}': 2},
+        )
+        self.assertEqual(respuesta.status_code, 200)
+        self.assertContains(respuesta, 'Ya no está disponible: Flan')
+        self.assertEqual(Pedido.objects.count(), 0)
