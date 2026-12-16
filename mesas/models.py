@@ -57,6 +57,9 @@ class Mesa(models.Model):
             MaxValueValidator(MAX_SILLAS_EXTRA, message='Se pueden agregar hasta 2 sillas extra.'),
         ],
     )
+    # Cuándo se sentó el grupo actual. Vacío si la mesa está libre.
+    # Pedidos lo usa para armar la cuenta de cada grupo sin mezclarla con el anterior.
+    ocupada_desde = models.DateTimeField('ocupada desde', null=True, blank=True)
 
     class Meta:
         verbose_name = 'mesa'

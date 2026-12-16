@@ -1,10 +1,12 @@
 from itertools import combinations
 
+from django.contrib.auth.models import User
 from django.core.exceptions import ValidationError
 from django.db import connection
 from django.db.migrations.executor import MigrationExecutor
 from django.test import TestCase, TransactionTestCase
 from django.urls import reverse
+from django.utils import timezone
 
 from mesas.models import PLANO_ALTO, PLANO_ANCHO, ElementoPlano, Mesa
 from mesas.plano import se_tapan
@@ -536,4 +538,131 @@ class MoverSinTaparTest(TestCase):
             mover(self.segunda, 'izquierda')
         self.segunda.refresh_from_db()
         self.assertEqual((self.segunda.pos_x, self.segunda.pos_y), antes)
+
+
+class OcupadaDesdeTest(TestCase):
+    """ocupada_desde marca desde cuándo está sentado el grupo actual (lo usa Pedidos)."""
+
+    def setUp(self):
+        self.mesa = Mesa.objects.create(numero=1, capacidad=4)
+
+    def test_mesa_libre_no_tiene_fecha(self):
+        self.assertIsNone(self.mesa.ocupada_desde)
+
+    def test_ubicar_clientes_guarda_la_hora(self):
+        antes = timezone.now()
+        ubicar_clientes(self.mesa, 3)
+        despues = timezone.now()
+        self.mesa.refresh_from_db()
+        self.assertIsNotNone(self.mesa.ocupada_desde)
+        self.assertTrue(antes <= self.mesa.ocupada_desde <= despues)
+
+    def test_liberar_mesa_borra_la_hora(self):
+        ubicar_clientes(self.mesa, 3)
+        liberar_mesa(self.mesa)
+        self.mesa.refresh_from_db()
+        self.assertIsNone(self.mesa.ocupada_desde)
+
+    def test_cada_grupo_tiene_su_propia_hora(self):
+        ubicar_clientes(self.mesa, 2)
+        self.mesa.refresh_from_db()
+        primer_grupo = self.mesa.ocupada_desde
+        liberar_mesa(self.mesa)
+        ubicar_clientes(self.mesa, 4)
+        self.mesa.refresh_from_db()
+        self.assertGreater(self.mesa.ocupada_desde, primer_grupo)
+
+    def test_ubicar_rechazado_no_guarda_hora(self):
+        with self.assertRaises(ValidationError):
+            ubicar_clientes(self.mesa, 9)
+        self.mesa.refresh_from_db()
+        self.assertIsNone(self.mesa.ocupada_desde)
+
+    def test_el_salon_muestra_desde_cuando(self):
+        ubicar_clientes(self.mesa, 3)
+        respuesta = self.client.get(reverse('mesas:plano') + f'?mesa={self.mesa.pk}')
+        self.assertContains(respuesta, 'Ocupada con 3 personas desde las')
+
+
+class MigracionOcupadaDesdeTest(TransactionTestCase):
+    """Al migrar, las mesas que ya tenían clientes reciben una fecha; las libres no."""
+
+    def _migrar(self, destino):
+        executor = MigrationExecutor(connection)
+        executor.loader.build_graph()
+        executor.migrate(destino)
+        return executor.loader.project_state(destino).apps
+
+    def tearDown(self):
+        executor = MigrationExecutor(connection)
+        executor.loader.build_graph()
+        executor.migrate(executor.loader.graph.leaf_nodes())
+
+    def test_mesas_ocupadas_reciben_fecha_al_migrar(self):
+        apps_0004 = self._migrar([('mesas', '0004_ubicar_mesas_sin_superponer')])
+        Mesa0004 = apps_0004.get_model('mesas', 'Mesa')
+        Mesa0004.objects.create(numero=1, capacidad=4, pos_x=14, pos_y=14, personas=3)
+        Mesa0004.objects.create(numero=2, capacidad=4, pos_x=132, pos_y=14)
+
+        apps_0005 = self._migrar([('mesas', '0005_mesa_ocupada_desde')])
+        Mesa0005 = apps_0005.get_model('mesas', 'Mesa')
+        self.assertIsNotNone(Mesa0005.objects.get(numero=1).ocupada_desde)
+        self.assertIsNone(Mesa0005.objects.get(numero=2).ocupada_desde)
+
+
+class AdminOcupacionSoloLecturaTest(TestCase):
+    """Desde el admin no se puede cambiar la ocupación: se hace desde el Salón."""
+
+    def setUp(self):
+        User.objects.create_superuser('admin', 'admin@ejemplo.com', 'clave-de-prueba')
+        self.client.login(username='admin', password='clave-de-prueba')
+
+    def _guardar_en_admin(self, mesa, personas, sillas_extra=0):
+        return self.client.post(reverse('admin:mesas_mesa_change', args=[mesa.pk]), {
+            'numero': mesa.numero,
+            'capacidad': mesa.capacidad,
+            'abierta': 'on',
+            'forma': mesa.forma,
+            'pos_x': mesa.pos_x,
+            'pos_y': mesa.pos_y,
+            'personas': personas,
+            'sillas_extra': sillas_extra,
+            'ocupada_desde_0': '',
+            'ocupada_desde_1': '',
+        })
+
+    def test_los_campos_de_ocupacion_son_solo_lectura(self):
+        mesa = Mesa.objects.create(numero=1, capacidad=4)
+        respuesta = self.client.get(reverse('admin:mesas_mesa_change', args=[mesa.pk]))
+        formulario = respuesta.context['adminform'].form
+        for campo in ('personas', 'sillas_extra', 'ocupada_desde'):
+            self.assertNotIn(campo, formulario.fields)
+
+    def test_no_se_ocupa_una_mesa_libre_desde_el_admin(self):
+        mesa = Mesa.objects.create(numero=1, capacidad=4)
+        respuesta = self._guardar_en_admin(mesa, personas=3, sillas_extra=1)
+        self.assertEqual(respuesta.status_code, 302)
+        mesa.refresh_from_db()
+        self.assertEqual((mesa.personas, mesa.sillas_extra), (0, 0))
+        self.assertIsNone(mesa.ocupada_desde)
+
+    def test_no_se_libera_una_mesa_ocupada_desde_el_admin(self):
+        mesa = Mesa.objects.create(numero=1, capacidad=4)
+        ubicar_clientes(mesa, 2)
+        mesa.refresh_from_db()
+        hora = mesa.ocupada_desde
+        respuesta = self._guardar_en_admin(mesa, personas=0)
+        self.assertEqual(respuesta.status_code, 302)
+        mesa.refresh_from_db()
+        self.assertEqual(mesa.personas, 2)
+        self.assertEqual(mesa.ocupada_desde, hora)
+
+    def test_el_admin_sigue_editando_los_demas_campos(self):
+        mesa = Mesa.objects.create(numero=1, capacidad=4)
+        self.client.post(reverse('admin:mesas_mesa_change', args=[mesa.pk]), {
+            'numero': 1, 'capacidad': 6, 'abierta': 'on', 'forma': 'cuadrada',
+            'pos_x': mesa.pos_x, 'pos_y': mesa.pos_y,
+        })
+        mesa.refresh_from_db()
+        self.assertEqual(mesa.capacidad, 6)
 
