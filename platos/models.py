@@ -39,7 +39,7 @@ class Plato(models.Model):
 
     def clean(self):
         super().clean()
-        if self.nombre:
+        if isinstance(self.nombre, str):
             self.nombre = self.nombre.strip()
-        if not self.nombre:
+        if not isinstance(self.nombre, str) or not self.nombre:
             raise ValidationError({'nombre': 'El nombre del plato es obligatorio.'})
