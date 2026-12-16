@@ -9,6 +9,7 @@
     <div class="card-body">
         <p><strong>Número:</strong> {{ mesa.numero }}</p>
         <p><strong>Capacidad:</strong> {{ mesa.capacidad }} personas</p>
+        <p><strong>Forma:</strong> {{ mesa.get_forma_display }}</p>
         <p class="mb-0">
             <strong>Estado:</strong>
             {% if mesa.abierta %}
@@ -23,6 +24,7 @@
 <div class="d-flex gap-2">
     <a class="btn btn-primary" href="{% url 'mesas:editar' mesa.pk %}">Editar</a>
     <a class="btn btn-outline-danger" href="{% url 'mesas:eliminar' mesa.pk %}">Dar de baja</a>
+    <a class="btn btn-outline-primary" href="{% url 'mesas:plano' %}?mesa={{ mesa.pk }}">Ver en el salón</a>
     <a class="btn btn-link" href="{% url 'mesas:lista' %}">Volver al listado</a>
 </div>
 {% endblock %}
