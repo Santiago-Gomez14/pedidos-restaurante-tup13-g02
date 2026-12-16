@@ -1,5 +1,6 @@
 from itertools import combinations
 
+from django.contrib.auth.models import User
 from django.core.exceptions import ValidationError
 from django.db import connection
 from django.db.migrations.executor import MigrationExecutor
@@ -607,4 +608,61 @@ class MigracionOcupadaDesdeTest(TransactionTestCase):
         Mesa0005 = apps_0005.get_model('mesas', 'Mesa')
         self.assertIsNotNone(Mesa0005.objects.get(numero=1).ocupada_desde)
         self.assertIsNone(Mesa0005.objects.get(numero=2).ocupada_desde)
+
+
+class AdminOcupacionSoloLecturaTest(TestCase):
+    """Desde el admin no se puede cambiar la ocupación: se hace desde el Salón."""
+
+    def setUp(self):
+        User.objects.create_superuser('admin', 'admin@ejemplo.com', 'clave-de-prueba')
+        self.client.login(username='admin', password='clave-de-prueba')
+
+    def _guardar_en_admin(self, mesa, personas, sillas_extra=0):
+        return self.client.post(reverse('admin:mesas_mesa_change', args=[mesa.pk]), {
+            'numero': mesa.numero,
+            'capacidad': mesa.capacidad,
+            'abierta': 'on',
+            'forma': mesa.forma,
+            'pos_x': mesa.pos_x,
+            'pos_y': mesa.pos_y,
+            'personas': personas,
+            'sillas_extra': sillas_extra,
+            'ocupada_desde_0': '',
+            'ocupada_desde_1': '',
+        })
+
+    def test_los_campos_de_ocupacion_son_solo_lectura(self):
+        mesa = Mesa.objects.create(numero=1, capacidad=4)
+        respuesta = self.client.get(reverse('admin:mesas_mesa_change', args=[mesa.pk]))
+        formulario = respuesta.context['adminform'].form
+        for campo in ('personas', 'sillas_extra', 'ocupada_desde'):
+            self.assertNotIn(campo, formulario.fields)
+
+    def test_no_se_ocupa_una_mesa_libre_desde_el_admin(self):
+        mesa = Mesa.objects.create(numero=1, capacidad=4)
+        respuesta = self._guardar_en_admin(mesa, personas=3, sillas_extra=1)
+        self.assertEqual(respuesta.status_code, 302)
+        mesa.refresh_from_db()
+        self.assertEqual((mesa.personas, mesa.sillas_extra), (0, 0))
+        self.assertIsNone(mesa.ocupada_desde)
+
+    def test_no_se_libera_una_mesa_ocupada_desde_el_admin(self):
+        mesa = Mesa.objects.create(numero=1, capacidad=4)
+        ubicar_clientes(mesa, 2)
+        mesa.refresh_from_db()
+        hora = mesa.ocupada_desde
+        respuesta = self._guardar_en_admin(mesa, personas=0)
+        self.assertEqual(respuesta.status_code, 302)
+        mesa.refresh_from_db()
+        self.assertEqual(mesa.personas, 2)
+        self.assertEqual(mesa.ocupada_desde, hora)
+
+    def test_el_admin_sigue_editando_los_demas_campos(self):
+        mesa = Mesa.objects.create(numero=1, capacidad=4)
+        self.client.post(reverse('admin:mesas_mesa_change', args=[mesa.pk]), {
+            'numero': 1, 'capacidad': 6, 'abierta': 'on', 'forma': 'cuadrada',
+            'pos_x': mesa.pos_x, 'pos_y': mesa.pos_y,
+        })
+        mesa.refresh_from_db()
+        self.assertEqual(mesa.capacidad, 6)
 
