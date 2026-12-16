@@ -2,7 +2,7 @@ from django.core.exceptions import ValidationError
 from django.core.validators import MaxValueValidator, MinValueValidator
 from django.db import models
 
-from mesas.plano import PLANO_ALTO, PLANO_ANCHO, acomodar
+from mesas.plano import PLANO_ALTO, PLANO_ANCHO, acomodar, estado_de
 
 
 class Mesa(models.Model):
@@ -84,6 +84,11 @@ class Mesa(models.Model):
     @property
     def lugares(self):
         return self.capacidad + self.sillas_extra
+
+    @property
+    def estado(self):
+        """'libre', 'ocupada' o 'cerrada': la misma regla que usa el plano."""
+        return estado_de(self)
 
     @property
     def en_plano(self):
