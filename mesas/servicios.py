@@ -68,6 +68,8 @@ def mover(objeto, direccion):
     """Mueve una mesa o un elemento un paso, sin salirse del plano."""
     if direccion not in DIRECCIONES:
         raise ValidationError('Dirección desconocida.')
+    if objeto.pos_x is None or objeto.pos_y is None:
+        raise ValidationError(f'La {objeto} no tiene lugar en el plano. Primero buscale lugar.')
     dx, dy = DIRECCIONES[direccion]
     objeto.pos_x = _dentro_del_plano(objeto.pos_x + dx, objeto.ancho, PLANO_ANCHO)
     objeto.pos_y = _dentro_del_plano(objeto.pos_y + dy, objeto.alto, PLANO_ALTO)
@@ -77,11 +79,28 @@ def mover(objeto, direccion):
 
 
 def cambiar_forma(mesa, forma):
+    """Cambia la forma; si con la nueva forma tapa a otra mesa, la corre a un lugar libre."""
     if forma not in Mesa.MEDIDAS:
         raise ValidationError('Forma de mesa desconocida.')
+    if mesa.en_plano:
+        lugar = mesa.lugar_libre(forma)
+        if lugar is None:
+            raise ValidationError(f'No hay lugar libre en el plano para la {mesa} con esa forma.')
+        mesa.pos_x, mesa.pos_y = lugar
     mesa.forma = forma
-    mesa.pos_x = _dentro_del_plano(mesa.pos_x, mesa.ancho, PLANO_ANCHO)
-    mesa.pos_y = _dentro_del_plano(mesa.pos_y, mesa.alto, PLANO_ALTO)
+    mesa.full_clean()
+    mesa.save()
+    return mesa
+
+
+def buscar_lugar_para(mesa):
+    """Ubica en el plano una mesa que había quedado sin lugar."""
+    lugar = mesa.lugar_libre()
+    if lugar is None:
+        raise ValidationError(
+            'El plano está lleno: quitá o achicá algo del plano para hacer lugar.'
+        )
+    mesa.pos_x, mesa.pos_y = lugar
     mesa.full_clean()
     mesa.save()
     return mesa

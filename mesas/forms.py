@@ -14,6 +14,20 @@ class MesaForm(forms.ModelForm):
             'abierta': forms.CheckboxInput(attrs={'class': 'form-check-input'}),
         }
 
+    def clean(self):
+        datos = super().clean()
+        forma = datos.get('forma')
+        mesa = self.instance
+        # Si cambia la forma de una mesa que ya está en el plano, se acomoda para que
+        # no se salga del plano ni tape a otra (la posición no está en el formulario).
+        if mesa.pk and mesa.en_plano and forma in Mesa.MEDIDAS and forma != mesa.forma:
+            lugar = mesa.lugar_libre(forma)
+            if lugar is None:
+                self.add_error('forma', 'Con esta forma no hay lugar libre en el plano.')
+            else:
+                mesa.pos_x, mesa.pos_y = lugar
+        return datos
+
 
 class UbicarForm(forms.Form):
     personas = forms.IntegerField(

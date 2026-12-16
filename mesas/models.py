@@ -2,9 +2,7 @@ from django.core.exceptions import ValidationError
 from django.core.validators import MaxValueValidator, MinValueValidator
 from django.db import models
 
-# Tamaño del plano del salón, en píxeles.
-PLANO_ANCHO = 660
-PLANO_ALTO = 600
+from mesas.plano import PLANO_ALTO, PLANO_ANCHO, acomodar
 
 
 class Mesa(models.Model):
@@ -38,14 +36,17 @@ class Mesa(models.Model):
     )
     abierta = models.BooleanField('abierta', default=True)
     forma = models.CharField('forma', max_length=10, choices=FORMAS, default='cuadrada')
+    # Vacías = la mesa existe pero no tiene lugar en el plano (plano lleno).
     pos_x = models.PositiveIntegerField(
         'posición horizontal',
-        default=290,
+        null=True,
+        blank=True,
         validators=[MaxValueValidator(PLANO_ANCHO, message='La mesa se sale del plano.')],
     )
     pos_y = models.PositiveIntegerField(
         'posición vertical',
-        default=260,
+        null=True,
+        blank=True,
         validators=[MaxValueValidator(PLANO_ALTO, message='La mesa se sale del plano.')],
     )
     personas = models.PositiveIntegerField('personas sentadas', default=0)
@@ -81,6 +82,36 @@ class Mesa(models.Model):
     def lugares(self):
         return self.capacidad + self.sillas_extra
 
+    @property
+    def en_plano(self):
+        return self.pos_x is not None and self.pos_y is not None
+
+    def ocupados_en_plano(self):
+        """Rectángulos de las otras mesas y de los elementos que ya están en el plano."""
+        ocupados = [
+            (m.pos_x, m.pos_y, m.ancho, m.alto)
+            for m in Mesa.objects.exclude(pk=self.pk).exclude(pos_x=None).exclude(pos_y=None)
+        ]
+        ocupados += [(e.pos_x, e.pos_y, e.ancho, e.alto) for e in ElementoPlano.objects.all()]
+        return ocupados
+
+    def lugar_libre(self, forma=None):
+        """Dónde quedaría la mesa (con esta forma o con otra) sin tapar a nadie.
+
+        Si ya está en un lugar libre, lo conserva. Devuelve (x, y) o None si no hay lugar.
+        """
+        ancho, alto = self.MEDIDAS.get(forma or self.forma, self.MEDIDAS['cuadrada'])
+        return acomodar(self.pos_x, self.pos_y, ancho, alto, self.ocupados_en_plano())
+
+    def save(self, *args, **kwargs):
+        # Una mesa nueva sin posición aparece en el primer lugar libre del plano.
+        # Si el plano está lleno se guarda igual, sin lugar, y se ve en la lista
+        # "Sin lugar en el plano" para ubicarla después.
+        if self._state.adding and not self.en_plano:
+            lugar = self.lugar_libre()
+            self.pos_x, self.pos_y = lugar if lugar else (None, None)
+        super().save(*args, **kwargs)
+
     def clean(self):
         # Solo se comparan valores que ya son números: si un campo es inválido,
         # Django ya marcó su error y no hay que comparar texto con números.
@@ -91,6 +122,18 @@ class Mesa(models.Model):
             errores['pos_y'] = 'La mesa se sale del plano.'
         if self.abierta is False and isinstance(self.personas, int) and self.personas > 0:
             errores['abierta'] = 'No se puede cerrar una mesa con clientes. Primero liberala.'
+        if (
+            isinstance(self.capacidad, int) and self.capacidad >= 1
+            and isinstance(self.sillas_extra, int)
+            and isinstance(self.personas, int)
+            and self.personas > self.capacidad + self.sillas_extra
+        ):
+            minimo = self.personas - self.sillas_extra
+            extra = f' y {self.sillas_extra} silla(s) extra' if self.sillas_extra else ''
+            errores['capacidad'] = (
+                f'Hay {self.personas} personas sentadas{extra}: la capacidad no puede ser '
+                f'menor que {minimo}. Liberá la mesa antes de achicarla.'
+            )
         if errores:
             raise ValidationError(errores)
 

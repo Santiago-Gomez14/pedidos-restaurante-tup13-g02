@@ -1,10 +1,16 @@
+from itertools import combinations
+
 from django.core.exceptions import ValidationError
-from django.test import TestCase
+from django.db import connection
+from django.db.migrations.executor import MigrationExecutor
+from django.test import TestCase, TransactionTestCase
 from django.urls import reverse
 
-from mesas.models import PLANO_ANCHO, ElementoPlano, Mesa
+from mesas.models import PLANO_ALTO, PLANO_ANCHO, ElementoPlano, Mesa
+from mesas.plano import se_tapan
 from mesas.servicios import (
     agregar_elemento,
+    buscar_lugar_para,
     cambiar_forma,
     eliminar_mesa,
     girar_elemento,
@@ -250,7 +256,7 @@ class ArmarPlanoTest(TestCase):
 class PlanoVistasTest(TestCase):
 
     def setUp(self):
-        self.mesa = Mesa.objects.create(numero=4, capacidad=4)
+        self.mesa = Mesa.objects.create(numero=4, capacidad=4, pos_x=100, pos_y=260)
 
     def test_plano_muestra_las_mesas(self):
         respuesta = self.client.get(reverse('mesas:plano'))
@@ -288,4 +294,209 @@ class PlanoVistasTest(TestCase):
     def test_pantalla_de_armado(self):
         respuesta = self.client.get(reverse('mesas:armar'))
         self.assertContains(respuesta, 'Armá tu plano')
+
+
+def _rectangulo(mesa):
+    return (mesa.pos_x, mesa.pos_y, mesa.ancho, mesa.alto)
+
+
+def _ninguna_se_tapa(test, mesas):
+    # separacion=2 * (SEPARACION_SILLA + TAMANO_SILLA / 2): ni las mesas ni sus sillas se tocan.
+    for a, b in combinations(mesas, 2):
+        test.assertFalse(se_tapan(_rectangulo(a), _rectangulo(b), separacion=0), f'{a} tapa a {b}')
+        test.assertFalse(se_tapan(_rectangulo(a), _rectangulo(b), separacion=33), f'las sillas de {a} y {b} se tocan')
+
+
+def _todas_dentro_del_plano(test, mesas):
+    for mesa in mesas:
+        test.assertLessEqual(mesa.pos_x + mesa.ancho, PLANO_ANCHO)
+        test.assertLessEqual(mesa.pos_y + mesa.alto, PLANO_ALTO)
+
+
+class UbicacionDeMesasNuevasTest(TestCase):
+
+    def test_dos_mesas_nuevas_desde_el_formulario_no_se_tapan(self):
+        for numero in (1, 2):
+            self.client.post(reverse('mesas:crear'), {
+                'numero': numero, 'capacidad': 4, 'forma': 'cuadrada', 'abierta': 'on',
+            })
+        mesas = list(Mesa.objects.all())
+        self.assertEqual(len(mesas), 2)
+        self.assertNotEqual((mesas[0].pos_x, mesas[0].pos_y), (mesas[1].pos_x, mesas[1].pos_y))
+        _ninguna_se_tapa(self, mesas)
+
+    def test_mesa_nueva_esquiva_formas_distintas_y_elementos(self):
+        agregar_elemento('barra')
+        Mesa.objects.create(numero=1, capacidad=6, forma='larga')
+        Mesa.objects.create(numero=2, capacidad=2, forma='redonda')
+        Mesa.objects.create(numero=3, capacidad=4, forma='cuadrada')
+        mesas = list(Mesa.objects.all())
+        _ninguna_se_tapa(self, mesas)
+        _todas_dentro_del_plano(self, mesas)
+        barra = ElementoPlano.objects.get()
+        for mesa in mesas:
+            self.assertFalse(se_tapan(_rectangulo(mesa), (barra.pos_x, barra.pos_y, barra.ancho, barra.alto), 0))
+
+    def test_plano_lleno_conserva_las_mesas_sin_lugar(self):
+        for numero in range(1, 41):
+            Mesa.objects.create(numero=numero, capacidad=4)
+        self.assertEqual(Mesa.objects.count(), 40)
+        ubicadas = [m for m in Mesa.objects.all() if m.en_plano]
+        sin_lugar = [m for m in Mesa.objects.all() if not m.en_plano]
+        self.assertEqual(len(ubicadas), 25)
+        self.assertEqual(len(sin_lugar), 15)
+        _ninguna_se_tapa(self, ubicadas)
+        _todas_dentro_del_plano(self, ubicadas)
+
+    def test_alta_con_plano_lleno_avisa_y_muestra_la_mesa_sin_lugar(self):
+        for numero in range(1, 26):
+            Mesa.objects.create(numero=numero, capacidad=4)
+        respuesta = self.client.post(reverse('mesas:crear'), {
+            'numero': 31, 'capacidad': 4, 'forma': 'cuadrada', 'abierta': 'on',
+        }, follow=True)
+        self.assertContains(respuesta, 'quedó sin lugar')
+        self.assertFalse(Mesa.objects.get(numero=31).en_plano)
+        plano = self.client.get(reverse('mesas:plano'))
+        self.assertContains(plano, 'Sin lugar en el plano')
+
+    def test_buscar_lugar_cuando_se_libera_espacio(self):
+        for numero in range(1, 27):
+            Mesa.objects.create(numero=numero, capacidad=4)
+        sin_lugar = Mesa.objects.get(numero=26)
+        with self.assertRaises(ValidationError):
+            buscar_lugar_para(sin_lugar)
+        Mesa.objects.get(numero=1).delete()
+        buscar_lugar_para(sin_lugar)
+        sin_lugar.refresh_from_db()
+        self.assertTrue(sin_lugar.en_plano)
+        _ninguna_se_tapa(self, [m for m in Mesa.objects.all() if m.en_plano])
+
+    def test_no_se_mueve_una_mesa_sin_lugar(self):
+        mesa = Mesa(numero=1, capacidad=4)
+        mesa.pos_x = None
+        mesa.pos_y = None
+        Mesa.objects.bulk_create([mesa])
+        with self.assertRaises(ValidationError):
+            mover(Mesa.objects.get(numero=1), 'derecha')
+
+    def test_cambiar_a_forma_larga_contra_el_borde_no_rompe_el_formulario(self):
+        mesa = Mesa.objects.create(numero=1, capacidad=4, pos_x=PLANO_ANCHO - 84, pos_y=300)
+        respuesta = self.client.post(reverse('mesas:editar', args=[mesa.pk]), {
+            'numero': 1, 'capacidad': 4, 'forma': 'larga', 'abierta': 'on',
+        })
+        self.assertEqual(respuesta.status_code, 302)
+        mesa.refresh_from_db()
+        self.assertEqual(mesa.forma, 'larga')
+        _todas_dentro_del_plano(self, [mesa])
+
+
+class CapacidadConPersonasSentadasTest(TestCase):
+
+    def setUp(self):
+        self.mesa = Mesa.objects.create(numero=1, capacidad=4)
+        ubicar_clientes(self.mesa, 4)
+
+    def test_editar_capacidad_por_debajo_de_las_personas_muestra_error(self):
+        respuesta = self.client.post(reverse('mesas:editar', args=[self.mesa.pk]), {
+            'numero': 1, 'capacidad': 2, 'forma': 'cuadrada', 'abierta': 'on',
+        })
+        self.assertEqual(respuesta.status_code, 200)
+        self.assertIn('capacidad', respuesta.context['form'].errors)
+        self.assertContains(respuesta, 'la capacidad no puede ser menor que 4')
+        self.mesa.refresh_from_db()
+        self.assertEqual(self.mesa.capacidad, 4)
+
+    def test_editar_capacidad_cuando_los_lugares_alcanzan(self):
+        respuesta = self.client.post(reverse('mesas:editar', args=[self.mesa.pk]), {
+            'numero': 1, 'capacidad': 5, 'forma': 'cuadrada', 'abierta': 'on',
+        })
+        self.assertEqual(respuesta.status_code, 302)
+        self.mesa.refresh_from_db()
+        self.assertEqual(self.mesa.capacidad, 5)
+
+    def test_achicar_capacidad_con_sillas_extra_que_alcanzan(self):
+        liberar_mesa(self.mesa)
+        ubicar_clientes(self.mesa, 6, sillas_extra=2)
+        respuesta = self.client.post(reverse('mesas:editar', args=[self.mesa.pk]), {
+            'numero': 1, 'capacidad': 4, 'forma': 'cuadrada', 'abierta': 'on',
+        })
+        self.assertEqual(respuesta.status_code, 302)
+        self.mesa.refresh_from_db()
+        self.assertEqual(self.mesa.lugares, 6)
+
+    def test_modelo_rechaza_menos_lugares_que_personas(self):
+        self.mesa.capacidad = 2
+        with self.assertRaises(ValidationError) as contexto:
+            self.mesa.full_clean()
+        self.assertIn('capacidad', contexto.exception.message_dict)
+
+    def test_capacidad_con_texto_no_rompe_clean(self):
+        self.mesa.capacidad = 'abc'
+        with self.assertRaises(ValidationError) as contexto:
+            self.mesa.full_clean()
+        self.assertIn('capacidad', contexto.exception.message_dict)
+
+    def test_se_conserva_la_regla_de_cerrar_mesa_ocupada(self):
+        self.mesa.abierta = False
+        with self.assertRaises(ValidationError) as contexto:
+            self.mesa.full_clean()
+        self.assertIn('abierta', contexto.exception.message_dict)
+
+
+class MigracionPlanoTest(TransactionTestCase):
+    """Base con mesas creadas en 0002: al migrar, ninguna se pierde ni queda encimada."""
+
+    desde = [('mesas', '0002_alter_mesa_capacidad_alter_mesa_numero')]
+    hasta = [('mesas', '0004_ubicar_mesas_sin_superponer')]
+
+    def _migrar(self, destino):
+        executor = MigrationExecutor(connection)
+        executor.loader.build_graph()
+        executor.migrate(destino)
+        return executor.loader.project_state(destino).apps
+
+    def tearDown(self):
+        executor = MigrationExecutor(connection)
+        executor.loader.build_graph()
+        executor.migrate(executor.loader.graph.leaf_nodes())
+
+    def test_26_mesas_existentes_se_conservan_sin_taparse(self):
+        apps_viejas = self._migrar(self.desde)
+        MesaVieja = apps_viejas.get_model('mesas', 'Mesa')
+        for numero in range(1, 27):
+            MesaVieja.objects.create(numero=numero, capacidad=4)
+
+        apps_nuevas = self._migrar(self.hasta)
+        MesaNueva = apps_nuevas.get_model('mesas', 'Mesa')
+        mesas = list(MesaNueva.objects.order_by('numero'))
+        # Se conservan las 26. En el plano entran 25 cuadradas sin que se pisen
+        # las sillas: la que sobra queda sin lugar (visible en "Sin lugar en el plano").
+        self.assertEqual([m.numero for m in mesas], list(range(1, 27)))
+        ubicadas = [m for m in mesas if m.pos_x is not None]
+        self.assertEqual(len(ubicadas), 25)
+        self.assertEqual([m.numero for m in mesas if m.pos_x is None], [26])
+        rectangulos = [(m.pos_x, m.pos_y, 84, 84) for m in ubicadas]
+        for a, b in combinations(rectangulos, 2):
+            self.assertFalse(se_tapan(a, b, separacion=0))
+        for x, y, ancho, alto in rectangulos:
+            self.assertLessEqual(x + ancho, PLANO_ANCHO)
+            self.assertLessEqual(y + alto, PLANO_ALTO)
+
+    def test_base_que_ya_tenia_la_0003_conserva_las_mesas_bien_ubicadas(self):
+        apps_0003 = self._migrar([('mesas', '0003_plano_del_salon')])
+        Mesa0003 = apps_0003.get_model('mesas', 'Mesa')
+        Mesa0003.objects.create(numero=1, capacidad=4, pos_x=50, pos_y=60)
+        Mesa0003.objects.create(numero=2, capacidad=4, pos_x=300, pos_y=300)
+        Mesa0003.objects.create(numero=3, capacidad=4, pos_x=290, pos_y=260)
+        Mesa0003.objects.create(numero=4, capacidad=4, pos_x=290, pos_y=260)
+
+        apps_nuevas = self._migrar(self.hasta)
+        MesaNueva = apps_nuevas.get_model('mesas', 'Mesa')
+        mesas = {m.numero: m for m in MesaNueva.objects.all()}
+        self.assertEqual(len(mesas), 4)
+        self.assertEqual((mesas[1].pos_x, mesas[1].pos_y), (50, 60))
+        self.assertEqual((mesas[2].pos_x, mesas[2].pos_y), (300, 300))
+        rectangulos = [(m.pos_x, m.pos_y, 84, 84) for m in mesas.values()]
+        for a, b in combinations(rectangulos, 2):
+            self.assertFalse(se_tapan(a, b, separacion=0))
 

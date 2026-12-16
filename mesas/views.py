@@ -8,6 +8,7 @@ from mesas.models import PLANO_ALTO, PLANO_ANCHO, ElementoPlano, Mesa
 from mesas.plano import estado_de, mesas_del_plano
 from mesas.servicios import (
     agregar_elemento,
+    buscar_lugar_para,
     cambiar_forma,
     eliminar_mesa,
     girar_elemento,
@@ -34,6 +35,12 @@ def crear(request):
         if form.is_valid():
             mesa = form.save()
             messages.success(request, f'{mesa} creada.')
+            if not mesa.en_plano:
+                messages.warning(
+                    request,
+                    f'El plano está lleno: la {mesa} quedó sin lugar. '
+                    'Hacé espacio y ubicala desde Armar salón.',
+                )
             return redirect('mesas:detalle', pk=mesa.pk)
     else:
         form = MesaForm()
@@ -95,6 +102,7 @@ def _contexto_plano(request, modo):
     return {
         'modo': modo,
         'mesas_plano': mesas_del_plano(mesas, mesa_elegida),
+        'mesas_sin_lugar': [m for m in mesas if not m.en_plano],
         'elementos': elementos,
         'mesa_elegida': mesa_elegida,
         'estado_elegida': estado_de(mesa_elegida) if mesa_elegida else None,
@@ -159,7 +167,10 @@ def armar_mesa(request, pk):
     if request.method == 'POST':
         accion = request.POST.get('accion', '')
         try:
-            if accion.startswith('forma-'):
+            if accion == 'buscar-lugar':
+                buscar_lugar_para(mesa)
+                messages.success(request, f'La {mesa} ya tiene lugar en el plano.')
+            elif accion.startswith('forma-'):
                 cambiar_forma(mesa, accion.removeprefix('forma-'))
             else:
                 mover(mesa, accion)

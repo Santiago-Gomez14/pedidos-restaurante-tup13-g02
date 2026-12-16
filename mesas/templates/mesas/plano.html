@@ -70,6 +70,18 @@
                         {% endfor %}
                     </div>
                 </div>
+
+                {% if mesas_sin_lugar %}
+                    <div class="alert alert-warning mt-3 mb-0">
+                        <p class="fw-semibold mb-1">Sin lugar en el plano</p>
+                        <p class="small mb-2">El plano está lleno. Hacé espacio y tocá la mesa para buscarle lugar desde Armar salón.</p>
+                        <div class="d-flex flex-wrap gap-2">
+                            {% for mesa in mesas_sin_lugar %}
+                                <a class="btn btn-sm btn-outline-primary" href="?mesa={{ mesa.pk }}">{{ mesa }}</a>
+                            {% endfor %}
+                        </div>
+                    </div>
+                {% endif %}
             </div>
         </section>
     </div>
@@ -138,6 +150,10 @@
                         </div>
                         <form method="post" action="{% url 'mesas:armar_mesa' mesa_elegida.pk %}" class="d-flex flex-column gap-3">
                             {% csrf_token %}
+                            {% if not mesa_elegida.en_plano %}
+                                <div class="alert alert-warning mb-0">Esta mesa no tiene lugar en el plano.</div>
+                                <button type="submit" name="accion" value="buscar-lugar" class="btn btn-primary">Buscarle lugar</button>
+                            {% else %}
                             <div>
                                 <p class="fw-semibold mb-2">Mover</p>
                                 <div class="plano-flechas">
@@ -149,6 +165,7 @@
                                     <button type="submit" name="accion" value="derecha" class="btn btn-outline-primary" aria-label="Mover a la derecha">&rarr;</button>
                                 </div>
                             </div>
+                            {% endif %}
                             <div>
                                 <p class="fw-semibold mb-2">Forma</p>
                                 <div class="d-flex gap-2">
