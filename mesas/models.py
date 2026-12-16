@@ -1,8 +1,26 @@
+from django.core.exceptions import ValidationError
 from django.core.validators import MaxValueValidator, MinValueValidator
 from django.db import models
 
+# Tamaño del plano del salón, en píxeles.
+PLANO_ANCHO = 660
+PLANO_ALTO = 600
+
 
 class Mesa(models.Model):
+    FORMAS = [
+        ('redonda', 'Redonda'),
+        ('cuadrada', 'Cuadrada'),
+        ('larga', 'Larga'),
+    ]
+    # Ancho y alto de cada forma en el plano.
+    MEDIDAS = {
+        'redonda': (76, 76),
+        'cuadrada': (84, 84),
+        'larga': (168, 76),
+    }
+    MAX_SILLAS_EXTRA = 2
+
     numero = models.PositiveIntegerField(
         'número',
         unique=True,
@@ -19,6 +37,25 @@ class Mesa(models.Model):
         ],
     )
     abierta = models.BooleanField('abierta', default=True)
+    forma = models.CharField('forma', max_length=10, choices=FORMAS, default='cuadrada')
+    pos_x = models.PositiveIntegerField(
+        'posición horizontal',
+        default=290,
+        validators=[MaxValueValidator(PLANO_ANCHO, message='La mesa se sale del plano.')],
+    )
+    pos_y = models.PositiveIntegerField(
+        'posición vertical',
+        default=260,
+        validators=[MaxValueValidator(PLANO_ALTO, message='La mesa se sale del plano.')],
+    )
+    personas = models.PositiveIntegerField('personas sentadas', default=0)
+    sillas_extra = models.PositiveIntegerField(
+        'sillas extra',
+        default=0,
+        validators=[
+            MaxValueValidator(MAX_SILLAS_EXTRA, message='Se pueden agregar hasta 2 sillas extra.'),
+        ],
+    )
 
     class Meta:
         verbose_name = 'mesa'
@@ -27,3 +64,99 @@ class Mesa(models.Model):
 
     def __str__(self):
         return f'Mesa {self.numero}'
+
+    @property
+    def ancho(self):
+        return self.MEDIDAS.get(self.forma, self.MEDIDAS['cuadrada'])[0]
+
+    @property
+    def alto(self):
+        return self.MEDIDAS.get(self.forma, self.MEDIDAS['cuadrada'])[1]
+
+    @property
+    def ocupada(self):
+        return self.personas > 0
+
+    @property
+    def lugares(self):
+        return self.capacidad + self.sillas_extra
+
+    def clean(self):
+        # Solo se comparan valores que ya son números: si un campo es inválido,
+        # Django ya marcó su error y no hay que comparar texto con números.
+        errores = {}
+        if isinstance(self.pos_x, int) and self.pos_x + self.ancho > PLANO_ANCHO:
+            errores['pos_x'] = 'La mesa se sale del plano.'
+        if isinstance(self.pos_y, int) and self.pos_y + self.alto > PLANO_ALTO:
+            errores['pos_y'] = 'La mesa se sale del plano.'
+        if self.abierta is False and isinstance(self.personas, int) and self.personas > 0:
+            errores['abierta'] = 'No se puede cerrar una mesa con clientes. Primero liberala.'
+        if errores:
+            raise ValidationError(errores)
+
+
+class ElementoPlano(models.Model):
+    TIPOS = [
+        ('entrada', 'Entrada'),
+        ('barra', 'Barra'),
+        ('cocina', 'Cocina'),
+        ('banos', 'Baños'),
+        ('ventanal', 'Ventanal'),
+        ('columna', 'Columna'),
+    ]
+    # Ancho y alto con que aparece cada tipo al agregarlo.
+    MEDIDAS_INICIALES = {
+        'entrada': (120, 24),
+        'barra': (96, 260),
+        'cocina': (160, 100),
+        'banos': (96, 72),
+        'ventanal': (300, 22),
+        'columna': (32, 32),
+    }
+
+    tipo = models.CharField('tipo', max_length=10, choices=TIPOS)
+    pos_x = models.PositiveIntegerField(
+        'posición horizontal',
+        default=0,
+        validators=[MaxValueValidator(PLANO_ANCHO, message='El elemento se sale del plano.')],
+    )
+    pos_y = models.PositiveIntegerField(
+        'posición vertical',
+        default=0,
+        validators=[MaxValueValidator(PLANO_ALTO, message='El elemento se sale del plano.')],
+    )
+    ancho = models.PositiveIntegerField(
+        'ancho',
+        validators=[
+            MinValueValidator(20, message='El ancho mínimo es 20.'),
+            MaxValueValidator(PLANO_ANCHO, message='El elemento es más ancho que el plano.'),
+        ],
+    )
+    alto = models.PositiveIntegerField(
+        'alto',
+        validators=[
+            MinValueValidator(20, message='El alto mínimo es 20.'),
+            MaxValueValidator(PLANO_ALTO, message='El elemento es más alto que el plano.'),
+        ],
+    )
+
+    class Meta:
+        verbose_name = 'elemento del plano'
+        verbose_name_plural = 'elementos del plano'
+        ordering = ['id']
+
+    def __str__(self):
+        return self.get_tipo_display()
+
+    @property
+    def vertical(self):
+        return self.alto > self.ancho * 1.6
+
+    def clean(self):
+        errores = {}
+        if isinstance(self.pos_x, int) and isinstance(self.ancho, int) and self.pos_x + self.ancho > PLANO_ANCHO:
+            errores['pos_x'] = 'El elemento se sale del plano.'
+        if isinstance(self.pos_y, int) and isinstance(self.alto, int) and self.pos_y + self.alto > PLANO_ALTO:
+            errores['pos_y'] = 'El elemento se sale del plano.'
+        if errores:
+            raise ValidationError(errores)

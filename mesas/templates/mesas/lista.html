@@ -5,7 +5,10 @@
 {% block contenido %}
 <div class="d-flex justify-content-between align-items-center mb-4">
     <h1 class="panel-titulo fw-bold mb-0">Mesas</h1>
-    <a class="btn btn-primary" href="{% url 'mesas:crear' %}">Nueva mesa</a>
+    <div class="d-flex gap-2">
+        <a class="btn btn-outline-primary" href="{% url 'mesas:plano' %}">Ver salón</a>
+        <a class="btn btn-primary" href="{% url 'mesas:crear' %}">Nueva mesa</a>
+    </div>
 </div>
 
 {% if mesas %}
