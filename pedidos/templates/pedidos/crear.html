@@ -1,0 +1,69 @@
+{% extends 'base.html' %}
+
+{% block titulo %}Tomar pedido | CornerUp!{% endblock %}
+
+{% block contenido %}
+<a class="d-inline-block mb-3" href="{% url 'mesas:plano' %}">← Volver al salón</a>
+
+{% if error_mesa %}
+    <h1 class="panel-titulo fw-bold mb-3">Tomar pedido</h1>
+    <div class="alert alert-warning">{{ error_mesa }}</div>
+    <a class="btn btn-primary" href="{% url 'mesas:plano' %}">Ir al salón</a>
+{% else %}
+    <h1 class="panel-titulo fw-bold mb-1">Pedido · {{ mesa }}</h1>
+    <p class="text-secondary mb-3">{{ mesa.personas }} persona{{ mesa.personas|pluralize }} en la mesa</p>
+
+    <style>
+        #menu:has(section:target) section:not(:target) { display: none; }
+        #menu:not(:has(section:target)) a[href="#menu"] { background-color: var(--bs-primary); color: #fff; }
+        {% for nombre_categoria, campos in form.categorias %}
+            #menu:has(#{{ nombre_categoria|slugify }}:target) a[href="#{{ nombre_categoria|slugify }}"] { background-color: var(--bs-primary); color: #fff; }
+        {% endfor %}
+    </style>
+
+    <form method="post" novalidate>
+        {% csrf_token %}
+
+        {% for error in form.non_field_errors %}
+            <div class="alert alert-danger">{{ error }}</div>
+        {% endfor %}
+
+        <div id="menu">
+            <nav class="sticky-top d-flex flex-wrap gap-2 py-2 mb-3 bg-body-tertiary border-bottom" aria-label="Categorías del menú">
+                <a class="btn btn-sm btn-outline-primary" href="#menu">Todas</a>
+                {% for nombre_categoria, campos in form.categorias %}
+                    <a class="btn btn-sm btn-outline-primary" href="#{{ nombre_categoria|slugify }}">{{ nombre_categoria }}</a>
+                {% endfor %}
+            </nav>
+
+            {% for nombre_categoria, campos in form.categorias %}
+                <section id="{{ nombre_categoria|slugify }}" class="card mb-3" style="scroll-margin-top: 4rem;">
+                    <div class="card-body">
+                        <h2 class="h5 fw-bold mb-3">{{ nombre_categoria }}</h2>
+                        <div class="row g-2">
+                            {% for campo in campos %}
+                                <div class="col-md-6">
+                                    <div class="d-flex align-items-center justify-content-between gap-3 border rounded px-3 py-2">
+                                        <label class="mb-0" for="{{ campo.id_for_label }}">{{ campo.label }}</label>
+                                        <div style="width: 5.5rem;">{{ campo }}</div>
+                                    </div>
+                                    {% for error in campo.errors %}
+                                        <div class="text-danger small mt-1">{{ error }}</div>
+                                    {% endfor %}
+                                </div>
+                            {% endfor %}
+                        </div>
+                    </div>
+                </section>
+            {% empty %}
+                <p class="text-secondary">No hay platos disponibles en el menú.</p>
+            {% endfor %}
+        </div>
+
+        <div class="sticky-bottom py-3 bg-body-tertiary border-top">
+            <button type="submit" class="btn btn-primary btn-lg">Enviar a cocina</button>
+        </div>
+    </form>
+{% endif %}
+{% endblock %}
+
