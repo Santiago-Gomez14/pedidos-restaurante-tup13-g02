@@ -50,6 +50,7 @@
                             {% if pedido.estado != 'entregado' %}
                                 <form method="post" action="{% url 'pedidos:avanzar' pedido.pk %}">
                                     {% csrf_token %}
+                                    <input type="hidden" name="desde" value="{{ pedido.estado }}">
                                     <button type="submit" class="btn btn-sm btn-primary">Avanzar a {{ pedido.etiqueta_siguiente_estado }}</button>
                                 </form>
                             {% endif %}

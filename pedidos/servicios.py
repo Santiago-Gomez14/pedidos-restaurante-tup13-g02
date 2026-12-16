@@ -45,7 +45,21 @@ def crear_pedidos(mesa, cantidades):
     return pedidos
 
 
-def avanzar_estado(pedido):
-    pedido.estado = pedido.siguiente_estado()
-    pedido.save(update_fields=['estado'])
+def avanzar_estado(pedido, desde=None):
+    if desde is None:
+        desde = pedido.estado
+    if pedido.estado != desde:
+        raise ValidationError(
+            f'El pedido {pedido.pk} ya está en "{pedido.get_estado_display()}": no se volvió a avanzar.'
+        )
+
+    siguiente = pedido.siguiente_estado()
+    actualizados = Pedido.objects.filter(pk=pedido.pk, estado=desde).update(estado=siguiente)
+    if actualizados == 0:
+        pedido.refresh_from_db()
+        raise ValidationError(
+            f'El pedido {pedido.pk} ya está en "{pedido.get_estado_display()}": no se volvió a avanzar.'
+        )
+
+    pedido.estado = siguiente
     return pedido

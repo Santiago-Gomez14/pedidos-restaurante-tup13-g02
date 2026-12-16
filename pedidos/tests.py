@@ -138,7 +138,7 @@ class PedidoVistaTest(DatosDePrueba):
 
     def test_avanzar_por_post_cambia_el_estado(self):
         pedido = crear_pedidos(self.mesa, {self.ravioles.pk: 1})[0]
-        respuesta = self.client.post(reverse('pedidos:avanzar', args=[pedido.pk]))
+        respuesta = self.client.post(reverse('pedidos:avanzar', args=[pedido.pk]), {'desde': 'pendiente'})
         self.assertRedirects(respuesta, reverse('pedidos:lista'))
         pedido.refresh_from_db()
         self.assertEqual(pedido.estado, Pedido.Estado.EN_PREPARACION)
@@ -153,6 +153,7 @@ class EliminarMesaConPedidosTest(DatosDePrueba):
         with self.assertRaises(ValidationError):
             eliminar_mesa(self.mesa)
         self.assertTrue(Mesa.objects.filter(pk=self.mesa.pk).exists())
+
 
 class PlatoDesactivadoTest(DatosDePrueba):
 
@@ -171,3 +172,25 @@ class PlatoDesactivadoTest(DatosDePrueba):
         self.assertEqual(respuesta.status_code, 200)
         self.assertContains(respuesta, 'Ya no está disponible: Flan')
         self.assertEqual(Pedido.objects.count(), 0)
+
+
+class DobleEnvioTest(DatosDePrueba):
+
+    def setUp(self):
+        super().setUp()
+        self.pedido = crear_pedidos(self.mesa, {self.ravioles.pk: 1})[0]
+
+    def test_servicio_rechaza_un_estado_de_partida_viejo(self):
+        avanzar_estado(self.pedido, desde=Pedido.Estado.PENDIENTE)
+        with self.assertRaises(ValidationError):
+            avanzar_estado(self.pedido, desde=Pedido.Estado.PENDIENTE)
+        self.pedido.refresh_from_db()
+        self.assertEqual(self.pedido.estado, Pedido.Estado.EN_PREPARACION)
+
+    def test_doble_envio_de_avanzar_no_saltea_estados(self):
+        url = reverse('pedidos:avanzar', args=[self.pedido.pk])
+        self.client.post(url, {'desde': 'pendiente'})
+        respuesta = self.client.post(url, {'desde': 'pendiente'}, follow=True)
+        self.pedido.refresh_from_db()
+        self.assertEqual(self.pedido.estado, Pedido.Estado.EN_PREPARACION)
+        self.assertContains(respuesta, 'ya está en')

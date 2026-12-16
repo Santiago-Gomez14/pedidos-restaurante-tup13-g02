@@ -67,7 +67,7 @@ def avanzar(request, pk):
 
     if request.method == 'POST':
         try:
-            servicios.avanzar_estado(pedido)
+             servicios.avanzar_estado(pedido, desde=request.POST.get('desde', ''))
         except ValidationError as error:
             messages.error(request, error.messages[0])
         else:
