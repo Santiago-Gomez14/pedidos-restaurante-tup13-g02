@@ -1,5 +1,6 @@
 from django.core.exceptions import ValidationError
 from django.db.models import ProtectedError
+from django.utils import timezone
 
 from mesas.models import PLANO_ALTO, PLANO_ANCHO, ElementoPlano, Mesa
 from mesas.plano import se_tapan
@@ -52,6 +53,7 @@ def ubicar_clientes(mesa, personas, sillas_extra=0):
         )
     mesa.personas = personas
     mesa.sillas_extra = sillas_extra
+    mesa.ocupada_desde = timezone.now()
     mesa.full_clean()
     mesa.save()
     return mesa
@@ -61,6 +63,7 @@ def liberar_mesa(mesa):
     """Los clientes se fueron: la mesa vuelve a estar libre."""
     mesa.personas = 0
     mesa.sillas_extra = 0
+    mesa.ocupada_desde = None
     mesa.save()
     return mesa
 

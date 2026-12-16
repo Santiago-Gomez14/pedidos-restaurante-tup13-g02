@@ -4,7 +4,7 @@ from mesas.models import ElementoPlano, Mesa
 
 
 class MesaAdmin(admin.ModelAdmin):
-    list_display = ['numero', 'capacidad', 'forma', 'abierta', 'personas']
+    list_display = ['numero', 'capacidad', 'forma', 'abierta', 'personas', 'ocupada_desde']
     list_filter = ['abierta', 'forma']
     search_fields = ['numero']
 

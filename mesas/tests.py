@@ -5,6 +5,7 @@ from django.db import connection
 from django.db.migrations.executor import MigrationExecutor
 from django.test import TestCase, TransactionTestCase
 from django.urls import reverse
+from django.utils import timezone
 
 from mesas.models import PLANO_ALTO, PLANO_ANCHO, ElementoPlano, Mesa
 from mesas.plano import se_tapan
@@ -536,4 +537,74 @@ class MoverSinTaparTest(TestCase):
             mover(self.segunda, 'izquierda')
         self.segunda.refresh_from_db()
         self.assertEqual((self.segunda.pos_x, self.segunda.pos_y), antes)
+
+
+class OcupadaDesdeTest(TestCase):
+    """ocupada_desde marca desde cuándo está sentado el grupo actual (lo usa Pedidos)."""
+
+    def setUp(self):
+        self.mesa = Mesa.objects.create(numero=1, capacidad=4)
+
+    def test_mesa_libre_no_tiene_fecha(self):
+        self.assertIsNone(self.mesa.ocupada_desde)
+
+    def test_ubicar_clientes_guarda_la_hora(self):
+        antes = timezone.now()
+        ubicar_clientes(self.mesa, 3)
+        despues = timezone.now()
+        self.mesa.refresh_from_db()
+        self.assertIsNotNone(self.mesa.ocupada_desde)
+        self.assertTrue(antes <= self.mesa.ocupada_desde <= despues)
+
+    def test_liberar_mesa_borra_la_hora(self):
+        ubicar_clientes(self.mesa, 3)
+        liberar_mesa(self.mesa)
+        self.mesa.refresh_from_db()
+        self.assertIsNone(self.mesa.ocupada_desde)
+
+    def test_cada_grupo_tiene_su_propia_hora(self):
+        ubicar_clientes(self.mesa, 2)
+        self.mesa.refresh_from_db()
+        primer_grupo = self.mesa.ocupada_desde
+        liberar_mesa(self.mesa)
+        ubicar_clientes(self.mesa, 4)
+        self.mesa.refresh_from_db()
+        self.assertGreater(self.mesa.ocupada_desde, primer_grupo)
+
+    def test_ubicar_rechazado_no_guarda_hora(self):
+        with self.assertRaises(ValidationError):
+            ubicar_clientes(self.mesa, 9)
+        self.mesa.refresh_from_db()
+        self.assertIsNone(self.mesa.ocupada_desde)
+
+    def test_el_salon_muestra_desde_cuando(self):
+        ubicar_clientes(self.mesa, 3)
+        respuesta = self.client.get(reverse('mesas:plano') + f'?mesa={self.mesa.pk}')
+        self.assertContains(respuesta, 'Ocupada con 3 personas desde las')
+
+
+class MigracionOcupadaDesdeTest(TransactionTestCase):
+    """Al migrar, las mesas que ya tenían clientes reciben una fecha; las libres no."""
+
+    def _migrar(self, destino):
+        executor = MigrationExecutor(connection)
+        executor.loader.build_graph()
+        executor.migrate(destino)
+        return executor.loader.project_state(destino).apps
+
+    def tearDown(self):
+        executor = MigrationExecutor(connection)
+        executor.loader.build_graph()
+        executor.migrate(executor.loader.graph.leaf_nodes())
+
+    def test_mesas_ocupadas_reciben_fecha_al_migrar(self):
+        apps_0004 = self._migrar([('mesas', '0004_ubicar_mesas_sin_superponer')])
+        Mesa0004 = apps_0004.get_model('mesas', 'Mesa')
+        Mesa0004.objects.create(numero=1, capacidad=4, pos_x=14, pos_y=14, personas=3)
+        Mesa0004.objects.create(numero=2, capacidad=4, pos_x=132, pos_y=14)
+
+        apps_0005 = self._migrar([('mesas', '0005_mesa_ocupada_desde')])
+        Mesa0005 = apps_0005.get_model('mesas', 'Mesa')
+        self.assertIsNotNone(Mesa0005.objects.get(numero=1).ocupada_desde)
+        self.assertIsNone(Mesa0005.objects.get(numero=2).ocupada_desde)
 
