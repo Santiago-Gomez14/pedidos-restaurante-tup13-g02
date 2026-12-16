@@ -500,3 +500,40 @@ class MigracionPlanoTest(TransactionTestCase):
         for a, b in combinations(rectangulos, 2):
             self.assertFalse(se_tapan(a, b, separacion=0))
 
+
+class MoverSinTaparTest(TestCase):
+
+    def setUp(self):
+        # Dos mesas contiguas, ubicadas solas en el plano: (14, 14) y (132, 14).
+        self.primera = Mesa.objects.create(numero=1, capacidad=4)
+        self.segunda = Mesa.objects.create(numero=2, capacidad=4)
+
+    def test_mover_encima_de_otra_mesa_se_rechaza_y_no_cambia_la_posicion(self):
+        antes = (self.primera.pos_x, self.primera.pos_y)
+        with self.assertRaises(ValidationError):
+            mover(self.primera, 'derecha')
+        self.assertEqual((self.primera.pos_x, self.primera.pos_y), antes)
+        self.primera.refresh_from_db()
+        self.assertEqual((self.primera.pos_x, self.primera.pos_y), antes)
+
+    def test_desde_armar_salon_muestra_aviso_y_conserva_la_posicion(self):
+        antes = (self.primera.pos_x, self.primera.pos_y)
+        respuesta = self.client.post(
+            reverse('mesas:armar_mesa', args=[self.primera.pk]), {'accion': 'derecha'}, follow=True,
+        )
+        self.assertContains(respuesta, 'no puede ir ahí')
+        self.primera.refresh_from_db()
+        self.assertEqual((self.primera.pos_x, self.primera.pos_y), antes)
+
+    def test_se_puede_mover_hacia_un_lugar_libre(self):
+        mover(self.primera, 'abajo')
+        self.primera.refresh_from_db()
+        self.assertEqual((self.primera.pos_x, self.primera.pos_y), (14, 34))
+
+    def test_la_otra_mesa_tampoco_puede_pisar_a_la_primera(self):
+        antes = (self.segunda.pos_x, self.segunda.pos_y)
+        with self.assertRaises(ValidationError):
+            mover(self.segunda, 'izquierda')
+        self.segunda.refresh_from_db()
+        self.assertEqual((self.segunda.pos_x, self.segunda.pos_y), antes)
+

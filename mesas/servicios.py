@@ -2,6 +2,7 @@ from django.core.exceptions import ValidationError
 from django.db.models import ProtectedError
 
 from mesas.models import PLANO_ALTO, PLANO_ANCHO, ElementoPlano, Mesa
+from mesas.plano import se_tapan
 
 # Cuántos píxeles se mueve un objeto con cada flecha.
 PASO = 20
@@ -71,8 +72,20 @@ def mover(objeto, direccion):
     if objeto.pos_x is None or objeto.pos_y is None:
         raise ValidationError(f'La {objeto} no tiene lugar en el plano. Primero buscale lugar.')
     dx, dy = DIRECCIONES[direccion]
-    objeto.pos_x = _dentro_del_plano(objeto.pos_x + dx, objeto.ancho, PLANO_ANCHO)
-    objeto.pos_y = _dentro_del_plano(objeto.pos_y + dy, objeto.alto, PLANO_ALTO)
+    # Primero se calcula la posición candidata; el objeto no cambia hasta comprobarla.
+    nuevo_x = _dentro_del_plano(objeto.pos_x + dx, objeto.ancho, PLANO_ANCHO)
+    nuevo_y = _dentro_del_plano(objeto.pos_y + dy, objeto.alto, PLANO_ALTO)
+    if isinstance(objeto, Mesa):
+        candidata = (nuevo_x, nuevo_y, objeto.ancho, objeto.alto)
+        otras = Mesa.objects.exclude(pk=objeto.pk).exclude(pos_x=None).exclude(pos_y=None)
+        for otra in otras:
+            if se_tapan(candidata, (otra.pos_x, otra.pos_y, otra.ancho, otra.alto)):
+                raise ValidationError(
+                    f'La {objeto} no puede ir ahí: quedaría encima de la {otra} '
+                    '(o tan pegada que se pisarían las sillas).'
+                )
+    objeto.pos_x = nuevo_x
+    objeto.pos_y = nuevo_y
     objeto.full_clean()
     objeto.save()
     return objeto
