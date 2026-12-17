@@ -10,4 +10,5 @@ urlpatterns = [
     path('cuenta/', views.cuenta, name='cuenta'),
     path('<int:pk>/', views.detalle, name='detalle'),
     path('<int:pk>/avanzar/', views.avanzar, name='avanzar'),
+    path('avanzar-grupo/', views.avanzar_grupo, name='avanzar_grupo'),
 ]

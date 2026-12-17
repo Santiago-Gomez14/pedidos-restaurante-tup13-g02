@@ -2,6 +2,7 @@ from decimal import Decimal
 
 from django.core.exceptions import ValidationError
 from django.db import transaction
+from django.utils import timezone
 
 from mesas.models import Mesa
 from platos.models import Plato
@@ -133,3 +134,55 @@ def cuenta_de_la_mesa(mesa):
     pedidos = list(pedidos_de_la_visita(mesa))
     sin_entregar = [pedido for pedido in pedidos if pedido.estado != Pedido.Estado.ENTREGADO]
     return pedidos, total(pedidos), len(sin_entregar)
+
+
+ORDEN_EN_TARJETA = [
+    Pedido.Estado.LISTO, Pedido.Estado.EN_PREPARACION, Pedido.Estado.PENDIENTE, Pedido.Estado.ENTREGADO,
+]
+
+
+def comandas_por_mesa(pedidos):
+    """Agrupa los pedidos de cocina en una tarjeta por mesa y visita.
+
+    Dentro de cada tarjeta los platos se separan por estado (lo listo primero),
+    para que la cocina avance cada grupo con un solo botón.
+    """
+    ahora = timezone.now()
+    tarjetas = {}
+    for pedido in pedidos:
+        actual = pedido.es_de_la_ocupacion_actual
+        clave = (pedido.mesa_id, actual)
+        tarjeta = tarjetas.setdefault(clave, {
+            'mesa': pedido.mesa, 'actual': actual, 'desde': pedido.creado, 'grupos': {}, 'alergia': False,
+        })
+        tarjeta['desde'] = min(tarjeta['desde'], pedido.creado)
+        tarjeta['alergia'] = tarjeta['alergia'] or bool(pedido.alergia_informada)
+        tarjeta['grupos'].setdefault(pedido.estado, []).append(pedido)
+
+    resultado = []
+    for tarjeta in sorted(tarjetas.values(), key=lambda t: t['desde']):
+        grupos = []
+        for estado in ORDEN_EN_TARJETA:
+            lista = tarjeta['grupos'].get(estado)
+            if not lista:
+                continue
+            ejemplo = lista[0]
+            grupos.append({
+                'estado': estado,
+                'etiqueta': ejemplo.get_estado_display(),
+                'siguiente': ejemplo.etiqueta_siguiente_estado(),
+                'pedidos': lista,
+            })
+        minutos = max(0, int((ahora - tarjeta['desde']).total_seconds() // 60))
+        resultado.append({
+            'mesa': tarjeta['mesa'],
+            'actual': tarjeta['actual'],
+            'desde': tarjeta['desde'],
+            'minutos': minutos,
+            'demora': 'alta' if minutos >= 15 else 'media' if minutos >= 10 else 'baja',
+            'alergia': tarjeta['alergia'],
+            'grupos': grupos,
+            'estado_principal': grupos[0]['estado'],
+            'varios_estados': len(grupos) > 1,
+        })
+    return resultado
