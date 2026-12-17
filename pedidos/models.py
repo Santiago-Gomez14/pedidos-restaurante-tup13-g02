@@ -64,6 +64,11 @@ class Pedido(models.Model):
             return ''
 
     @property
+    def es_de_la_ocupacion_actual(self):
+        desde = self.mesa.ocupada_desde
+        return desde is not None and self.creado >= desde
+
+    @property
     def subtotal(self):
         if self.precio_unitario is not None:
             return self.precio_unitario * self.cantidad
