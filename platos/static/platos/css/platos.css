@@ -248,3 +248,60 @@
     border-radius: 0.75rem;
     padding: 0.95rem 1.1rem;
 }
+
+/* Interruptor de disponibilidad en la lista de platos */
+.platos-interruptor {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.6rem;
+    min-height: 44px;
+    padding: 0;
+    border: 0;
+    background: none;
+    font-size: 0.875rem;
+    font-weight: 600;
+    color: #B42318;
+}
+
+.platos-interruptor.encendido {
+    color: #174A70;
+}
+
+.platos-interruptor-pista {
+    position: relative;
+    display: inline-block;
+    flex-shrink: 0;
+    width: 46px;
+    height: 26px;
+    border-radius: 13px;
+    background-color: #CED4DA;
+}
+
+.platos-interruptor.encendido .platos-interruptor-pista {
+    background-color: #174A70;
+}
+
+.platos-interruptor-bolita {
+    position: absolute;
+    top: 3px;
+    left: 3px;
+    width: 20px;
+    height: 20px;
+    border-radius: 50%;
+    background-color: #fff;
+    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.25);
+}
+
+.platos-interruptor.encendido .platos-interruptor-bolita {
+    left: 23px;
+}
+
+.platos-interruptor:focus-visible {
+    outline: 2px solid #174A70;
+    outline-offset: 2px;
+    border-radius: 0.4rem;
+}
+
+.platos-fila-pausada td > *:not(form) {
+    opacity: 0.55;
+}
