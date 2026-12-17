@@ -9,6 +9,9 @@
     <a class="d-inline-block mb-3" href="{% url 'mesas:plano' %}">← Volver al salón</a>
 {% endif %}
 <h1 class="panel-titulo fw-bold mb-3">{% if mesa %}Pedido · {{ mesa }}{% else %}Tomar pedido{% endif %}</h1>
+{% if mesa and not error_mesa %}
+    <p class="mb-3"><a href="{% url 'pedidos:cuenta' %}?mesa={{ mesa.pk }}">Ver la cuenta de {{ mesa }} →</a></p>
+{% endif %}
 
 {% if error_mesa %}
     <div class="alert alert-warning" role="alert">{{ error_mesa }}</div>
