@@ -1,3 +1,5 @@
+from decimal import Decimal
+
 from django.core.exceptions import ValidationError
 from django.db import transaction
 
@@ -104,3 +106,26 @@ def avanzar_estado(pedido, desde=None):
 
     pedido.estado = siguiente
     return pedido
+
+
+def pedidos_de_la_visita(mesa):
+    if mesa is None or mesa.ocupada_desde is None:
+        return Pedido.objects.none()
+    return (
+        Pedido.objects
+        .filter(mesa=mesa, creado__gte=mesa.ocupada_desde)
+        .select_related('plato')
+        .order_by('creado')
+    )
+
+
+def total(pedidos):
+    return sum((pedido.subtotal for pedido in pedidos if pedido.subtotal is not None), Decimal('0'))
+
+
+def cuenta_de_la_mesa(mesa):
+    if mesa is None or not mesa.ocupada:
+        raise ValidationError('Elegí una mesa ocupada desde el salón para ver su cuenta.')
+    pedidos = list(pedidos_de_la_visita(mesa))
+    sin_entregar = [pedido for pedido in pedidos if pedido.estado != Pedido.Estado.ENTREGADO]
+    return pedidos, total(pedidos), len(sin_entregar)

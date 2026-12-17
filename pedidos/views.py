@@ -157,3 +157,21 @@ def avanzar(request, pk):
             messages.success(request, f'Pedido {pedido.pk}: pasó a "{pedido.get_estado_display()}".')
 
     return redirect('pedidos:lista')
+
+
+def cuenta(request):
+    mesa_id = request.GET.get('mesa', '')
+    mesa = None
+    if mesa_id.isascii() and mesa_id.isdecimal() and len(mesa_id) <= 19:
+        mesa = Mesa.objects.filter(pk=mesa_id).first()
+    try:
+        pedidos, total, sin_entregar = servicios.cuenta_de_la_mesa(mesa)
+    except ValidationError as error:
+        return render(request, 'pedidos/cuenta.html', {'mesa': mesa, 'error_mesa': error.messages[0]})
+
+    return render(request, 'pedidos/cuenta.html', {
+        'mesa': mesa,
+        'pedidos': pedidos,
+        'total': total,
+        'sin_entregar': sin_entregar,
+    })
