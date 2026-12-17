@@ -1,3 +1,8 @@
+/* Bootstrap hace que la página se deslice con animación hasta el ancla (#controles).
+   Como en el salón se recarga en cada toque, eso marea: acá la página aparece
+   directo en su lugar. Este archivo se carga solo en la pantalla del salón. */
+:root { scroll-behavior: auto; }
+
 /* Plano del salón (app mesas). Colores de CornerUp!: #172C3B, #174A70, #F4F7FB */
 
 .plano-caja {
@@ -99,6 +104,45 @@ a.plano-elemento:hover { box-shadow: 0 0 0 2px #174A70; }
 }
 
 .plano-flechas .btn { width: 44px; height: 44px; padding: 0; }
+
+/* Barra fija arriba del plano, en Armar salón (ver mesas/_flechas.html). */
+.plano-barra {
+    display: flex;
+    flex-wrap: wrap;
+    /* Arriba de todo, para que las flechas estén siempre a la misma altura. */
+    align-items: flex-start;
+    gap: 8px 16px;
+    margin-bottom: 12px;
+    /* La página vuelve siempre hasta acá: queda la barra arriba y el plano abajo. */
+    scroll-margin-top: 1rem;
+}
+
+.plano-barra .btn { width: 44px; height: 44px; padding: 0; scroll-margin-top: 1rem; }
+
+.plano-barra-flechas { display: flex; align-items: center; gap: 6px; min-height: 44px; }
+
+.plano-barra-aviso {
+    flex: 1 1 240px;
+    /* Mismo alto con o sin aviso, para que el plano no se corra. */
+    min-height: 44px;
+    display: flex;
+    align-items: center;
+    padding: 4px 10px;
+    border-radius: 8px;
+    font-size: 13px;
+    line-height: 1.35;
+    background: #E3F1E8;
+    color: #1E5B35;
+}
+
+.plano-barra-aviso--error { background: #FDECEA; color: #8F1D14; }
+
+.plano-barra-aviso--vacio { background: transparent; color: #4A6075; }
+
+/* En el celular el aviso va abajo de las flechas y puede ocupar tres renglones. */
+@media (max-width: 575.98px) {
+    .plano-barra-aviso { min-height: 64px; }
+}
 
 /* Botones con los colores de CornerUp! (solo en esta pantalla). */
 .plano-pagina .btn-primary {

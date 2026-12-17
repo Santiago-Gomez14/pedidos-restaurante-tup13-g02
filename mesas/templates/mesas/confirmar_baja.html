@@ -10,7 +10,11 @@
         {% csrf_token %}
         <p>¿Seguro que querés dar de baja la <strong>{{ mesa }}</strong>? Esta acción no se puede deshacer.</p>
         <button type="submit" class="btn btn-danger">Sí, dar de baja</button>
-        <a class="btn btn-link" href="{% url 'mesas:detalle' mesa.pk %}">Cancelar</a>
+        {% if desde_armar %}
+            <a class="btn btn-link" href="{% url 'mesas:armar' %}?mesa={{ mesa.pk }}#controles">Cancelar</a>
+        {% else %}
+            <a class="btn btn-link" href="{% url 'mesas:detalle' mesa.pk %}">Cancelar</a>
+        {% endif %}
     </div>
 </form>
 {% endblock %}

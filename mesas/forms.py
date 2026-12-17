@@ -29,6 +29,20 @@ class MesaForm(forms.ModelForm):
         return datos
 
 
+class DatosMesaForm(forms.ModelForm):
+    """Lo que se cambia de una mesa dentro de Armar salón (la forma va con botones)."""
+
+    class Meta:
+        model = Mesa
+        fields = ['numero', 'capacidad', 'abierta']
+        labels = {'capacidad': 'Sillas', 'abierta': 'Abierta para el servicio'}
+        widgets = {
+            'numero': forms.NumberInput(attrs={'class': 'form-control'}),
+            'capacidad': forms.NumberInput(attrs={'class': 'form-control'}),
+            'abierta': forms.CheckboxInput(attrs={'class': 'form-check-input'}),
+        }
+
+
 class UbicarForm(forms.Form):
     personas = forms.IntegerField(
         label='¿Cuántas personas llegaron?',
