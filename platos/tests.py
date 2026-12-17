@@ -357,3 +357,42 @@ class CargarDemoTests(TestCase):
         self.assertFalse(con_queso.activa)
         self.assertEqual(pendiente.recargo, Decimal('5500.00'))
         self.assertTrue(pendiente.activa)
+
+
+class DisponibleDesdeLaListaTest(TestCase):
+    """En la lista de platos se elige si cada plato está disponible."""
+
+    def setUp(self):
+        from decimal import Decimal
+        self.categoria = Plato.CATEGORIAS[0][0]
+        self.plato = Plato.objects.create(nombre='Jamón crudo', categoria=self.categoria, precio=Decimal('16000'))
+
+    def test_la_lista_muestra_el_interruptor(self):
+        respuesta = self.client.get(reverse('platos:lista'))
+        self.assertContains(respuesta, 'role="switch"')
+        self.assertContains(respuesta, 'aria-checked="true"')
+        self.assertContains(respuesta, '>Disponible<')
+
+    def test_pausar_vuelve_a_la_misma_fila_y_filtro(self):
+        siguiente = reverse('platos:lista') + f'?categoria={self.categoria}#plato-{self.plato.pk}'
+        respuesta = self.client.post(reverse('platos:toggle_activo', args=[self.plato.pk]), {'siguiente': siguiente})
+        self.assertRedirects(respuesta, siguiente, fetch_redirect_response=False)
+        self.plato.refresh_from_db()
+        self.assertFalse(self.plato.activo)
+        lista = self.client.get(reverse('platos:lista'))
+        self.assertContains(lista, '>No disponible<')
+        self.assertContains(lista, 'platos-fila-pausada')
+
+    def test_no_redirige_a_otro_sitio(self):
+        respuesta = self.client.post(
+            reverse('platos:toggle_activo', args=[self.plato.pk]), {'siguiente': 'https://otro-sitio.com/'},
+        )
+        self.assertRedirects(respuesta, reverse('platos:lista'), fetch_redirect_response=False)
+
+    def test_menu_para_mozo_incluye_los_pausados(self):
+        from platos.servicios import menu_disponible, menu_para_mozo, platos_no_disponibles
+        Plato.objects.filter(pk=self.plato.pk).update(activo=False)
+        nombres = [p.nombre for _, platos in menu_para_mozo() for p in platos]
+        self.assertIn('Jamón crudo', nombres)
+        self.assertNotIn('Jamón crudo', [p.nombre for _, platos in menu_disponible() for p in platos])
+        self.assertEqual(platos_no_disponibles(), ['Jamón crudo'])

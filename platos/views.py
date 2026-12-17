@@ -3,6 +3,7 @@
 from django.contrib import messages
 from django.core.exceptions import ValidationError
 from django.shortcuts import get_object_or_404, redirect, render
+from django.utils.http import url_has_allowed_host_and_scheme
 from .forms import PlatoForm
 from .models import Plato
 from .servicios import eliminar_plato as servicio_eliminar_plato
@@ -112,7 +113,17 @@ def toggle_activo(request, plato_id):
             candidatos = candidatos.filter(precio__isnull=False)
         if not candidatos.update(activo=activo):
             messages.error(request, f'Revisá el precio y la disponibilidad de "{plato.nombre}" antes de activar el plato.')
-            return redirect('platos:lista')
+            return _volver(request)
         estado = 'activado' if activo else 'desactivado'
         messages.info(request, f'El plato "{plato.nombre}" fue {estado}.')
+    return _volver(request)
+
+
+def _volver(request):
+    """Vuelve a la lista como estaba (filtro y fila), si la dirección es de este sitio."""
+    siguiente = request.POST.get('siguiente', '')
+    if siguiente and url_has_allowed_host_and_scheme(
+        siguiente, allowed_hosts={request.get_host()}, require_https=request.is_secure(),
+    ):
+        return redirect(siguiente)
     return redirect('platos:lista')

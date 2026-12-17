@@ -74,12 +74,13 @@
                         <th>Plato</th>
                         <th>Categoría</th>
                         <th>Precio</th>
+                        <th>Disponible</th>
                         <th class="text-end">Acción</th>
                     </tr>
                 </thead>
                 <tbody>
                     {% for plato in platos %}
-                        <tr>
+                        <tr id="plato-{{ plato.id }}" class="{% if not plato.activo %}platos-fila-pausada{% endif %}">
                             <td>
                                 <div class="d-flex align-items-center gap-3">
                                     <span class="platos-icono-caja" aria-hidden="true">
@@ -109,6 +110,18 @@
                                 </span>
                             </td>
                             <td class="fw-bold">{% if plato.precio is None %}Pendiente{% else %}$ {{ plato.precio }}{% endif %}</td>
+                            <td>
+                                <form method="post" action="{% url 'platos:toggle_activo' plato.id %}">
+                                    {% csrf_token %}
+                                    <input type="hidden" name="siguiente" value="{{ request.get_full_path }}#plato-{{ plato.id }}">
+                                    <button type="submit" class="platos-interruptor {% if plato.activo %}encendido{% endif %}"
+                                            role="switch" aria-checked="{% if plato.activo %}true{% else %}false{% endif %}"
+                                            aria-label="Disponible: {{ plato.nombre }}">
+                                        <span class="platos-interruptor-pista" aria-hidden="true"><span class="platos-interruptor-bolita"></span></span>
+                                        <span>{% if plato.activo %}Disponible{% else %}No disponible{% endif %}</span>
+                                    </button>
+                                </form>
+                            </td>
                             <td class="text-end">
                                 <a href="{% url 'platos:detalle' plato.id %}" class="btn btn-sm btn-platos-secundario">
                                     Ver detalle
