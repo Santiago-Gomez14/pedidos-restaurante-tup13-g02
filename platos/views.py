@@ -106,8 +106,13 @@ def toggle_activo(request, plato_id):
     """Alterna la disponibilidad (activo) de un plato sin eliminarlo."""
     if request.method == 'POST':
         plato = get_object_or_404(Plato, id=plato_id)
-        plato.activo = not plato.activo
-        plato.save(update_fields=['activo'])
-        estado = 'activado' if plato.activo else 'desactivado'
+        activo = not plato.activo
+        candidatos = Plato.objects.filter(pk=plato.pk, activo=plato.activo)
+        if activo:
+            candidatos = candidatos.filter(precio__isnull=False)
+        if not candidatos.update(activo=activo):
+            messages.error(request, f'Revisá el precio y la disponibilidad de "{plato.nombre}" antes de activar el plato.')
+            return redirect('platos:lista')
+        estado = 'activado' if activo else 'desactivado'
         messages.info(request, f'El plato "{plato.nombre}" fue {estado}.')
     return redirect('platos:lista')

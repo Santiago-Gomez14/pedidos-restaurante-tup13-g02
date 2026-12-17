@@ -108,7 +108,7 @@
                                     {{ plato.get_categoria_display }}
                                 </span>
                             </td>
-                            <td class="fw-bold">$ {{ plato.precio }}</td>
+                            <td class="fw-bold">{% if plato.precio is None %}Pendiente{% else %}$ {{ plato.precio }}{% endif %}</td>
                             <td class="text-end">
                                 <a href="{% url 'platos:detalle' plato.id %}" class="btn btn-sm btn-platos-secundario">
                                     Ver detalle

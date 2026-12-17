@@ -1,12 +1,14 @@
 """Pruebas automatizadas de modelos, servicios y vistas del módulo platos."""
 
 from decimal import Decimal
+from io import StringIO
 from unittest.mock import patch
 from django.core.exceptions import ValidationError
+from django.core.management import call_command
 from django.db.models import ProtectedError
 from django.test import TestCase
 from django.urls import reverse
-from .models import Plato
+from .models import OpcionPlato, Plato
 from .servicios import eliminar_plato, menu_disponible
 
 
@@ -239,3 +241,111 @@ class PlatoViewsTests(TestCase):
         respuesta_post = self.client.post(url)
         self.assertEqual(respuesta_post.status_code, 302)
         self.assertFalse(Plato.objects.filter(pk=self.plato.id).exists())
+
+    def test_plato_sin_precio_solo_se_puede_guardar_desactivado(self):
+        datos = {
+            'nombre': 'Plato con precio pendiente',
+            'categoria': 'pastas',
+            'precio': '',
+            'activo': True,
+        }
+        respuesta = self.client.post(reverse('platos:crear'), datos)
+        self.assertContains(respuesta, 'Ingresá un precio antes de activar el plato.')
+        self.assertFalse(Plato.objects.filter(nombre=datos['nombre']).exists())
+
+        datos['activo'] = False
+        self.client.post(reverse('platos:crear'), datos)
+        plato = Plato.objects.get(nombre=datos['nombre'])
+        self.assertIsNone(plato.precio)
+        self.client.post(reverse('platos:toggle_activo', args=[plato.pk]))
+        plato.refresh_from_db()
+        self.assertFalse(plato.activo)
+
+
+class CargarDemoTests(TestCase):
+    def test_carga_la_carta_con_los_precios_y_opciones_de_diciembre(self):
+        call_command('cargar_demo', stdout=StringIO())
+
+        florencia = Plato.objects.get(codigo_carta='florencia')
+        self.assertTrue(florencia.activo)
+        self.assertEqual(florencia.precio, Decimal('16000.00'))
+        self.assertIn('aceite de oliva, jugo de limón, vino blanco y ajo', florencia.descripcion)
+        self.assertTrue(florencia.opciones.filter(nombre='aceitunas negras', tipo='ingrediente', activa=True).exists())
+        self.assertTrue(florencia.opciones.filter(tipo='cambio_verd', recargo=0).exists())
+        hamburguesa = Plato.objects.get(codigo_carta='hamburguesa')
+        self.assertEqual(hamburguesa.acompanamiento_incluido, 'Papas rústicas')
+        self.assertEqual(
+            list(hamburguesa.opciones.filter(tipo='variante').values_list('nombre', flat=True)),
+            ['Sola', 'Con queso', 'Con jamón y queso', 'Completo'],
+        )
+        self.assertEqual(hamburguesa.opciones.get(habitual=True).nombre, 'Sola')
+        self.assertEqual(hamburguesa.precio + hamburguesa.opciones.get(nombre='Con queso').recargo, Decimal('15500.00'))
+        self.assertEqual(
+            list(Plato.objects.get(codigo_carta='milanesa-napolitana').opciones.filter(tipo='variante').values_list('nombre', flat=True)),
+            ['Pollo', 'Ternera'],
+        )
+        salsas = set(Plato.objects.filter(categoria='salsas').values_list('nombre', 'precio'))
+        for pasta in Plato.objects.filter(categoria='pastas'):
+            self.assertEqual(set(pasta.opciones.filter(tipo='salsa', activa=True).values_list('nombre', 'recargo')), salsas)
+        self.assertFalse(Plato.objects.filter(categoria='salsas', activo=True).exists())
+        self.assertEqual(Plato.objects.get(codigo_carta='rabas').categoria, 'platos_calientes')
+        self.assertEqual(
+            set(OpcionPlato.objects.filter(nombre='Dulce de leche').values_list('plato__codigo_carta', flat=True)),
+            {'flan-casero', 'panqueques'},
+        )
+        self.assertEqual(
+            set(OpcionPlato.objects.filter(nombre='Bocha de helado').values_list('plato__codigo_carta', flat=True)),
+            {'panqueques', 'porcion-torta', 'ensalada-frutas'},
+        )
+        panqueques = Plato.objects.get(codigo_carta='panqueques')
+        self.assertEqual(panqueques.precio + panqueques.opciones.get(nombre='Dulce de leche').recargo, Decimal('10500.00'))
+
+    def test_segunda_carga_respeta_ediciones_y_platos_manuales(self):
+        manual = Plato.objects.create(nombre='Flan casero', categoria='postres', precio=Decimal('2500.00'))
+        call_command('cargar_demo', stdout=StringIO())
+        cantidad = Plato.objects.count()
+        cantidad_opciones = OpcionPlato.objects.count()
+        florencia = Plato.objects.get(codigo_carta='florencia')
+        florencia.nombre = 'Florencia de la casa'
+        florencia.precio = Decimal('7400.00')
+        florencia.activo = True
+        florencia.save()
+        opcion = florencia.opciones.get(nombre='aceitunas negras')
+        opcion.activa = False
+        opcion.save()
+
+        call_command('cargar_demo', stdout=StringIO())
+
+        florencia.refresh_from_db()
+        opcion.refresh_from_db()
+        manual.refresh_from_db()
+        self.assertEqual(Plato.objects.count(), cantidad)
+        self.assertEqual(OpcionPlato.objects.count(), cantidad_opciones)
+        self.assertEqual(florencia.nombre, 'Florencia de la casa')
+        self.assertEqual(florencia.precio, Decimal('7400.00'))
+        self.assertTrue(florencia.activo)
+        self.assertFalse(opcion.activa)
+        self.assertEqual(manual.precio, Decimal('2500.00'))
+        self.assertIsNone(manual.codigo_carta)
+
+    def test_completa_un_borrador_anterior_y_respeta_un_recargo_editado(self):
+        hamburguesa = Plato.objects.create(
+            codigo_carta='hamburguesa', nombre='Hamburguesa de la casa', categoria='sandwiches_calientes',
+            acompanamiento_incluido='Papas rústicas', activo=False,
+        )
+        con_queso = OpcionPlato.objects.create(
+            plato=hamburguesa, nombre='Con queso', tipo='variante', recargo=Decimal('2000.00'), activa=False,
+        )
+        pendiente = OpcionPlato.objects.create(plato=hamburguesa, nombre='Completo', tipo='variante')
+
+        call_command('cargar_demo', completar_pendientes=True, stdout=StringIO())
+        hamburguesa.refresh_from_db()
+        con_queso.refresh_from_db()
+        pendiente.refresh_from_db()
+        self.assertEqual(hamburguesa.nombre, 'Hamburguesa de la casa')
+        self.assertEqual(hamburguesa.precio, Decimal('14000.00'))
+        self.assertTrue(hamburguesa.activo)
+        self.assertEqual(con_queso.recargo, Decimal('2000.00'))
+        self.assertFalse(con_queso.activa)
+        self.assertEqual(pendiente.recargo, Decimal('5500.00'))
+        self.assertTrue(pendiente.activa)

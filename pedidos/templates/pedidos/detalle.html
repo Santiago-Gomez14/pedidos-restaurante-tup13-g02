@@ -17,10 +17,29 @@
             <dd class="col-sm-9">{{ pedido.mesa }}</dd>
 
             <dt class="col-sm-3">Plato</dt>
-            <dd class="col-sm-9">{{ pedido.plato }} (${{ pedido.plato.precio }} c/u)</dd>
+            <dd class="col-sm-9">{{ pedido.plato }}</dd>
 
             <dt class="col-sm-3">Cantidad</dt>
             <dd class="col-sm-9">{{ pedido.cantidad }}</dd>
+
+            <dt class="col-sm-3">Precio unitario</dt>
+            <dd class="col-sm-9">
+                {% if pedido.precio_unitario is None %}
+                    Precio histórico no registrado
+                {% else %}
+                    $ {{ pedido.precio_unitario|floatformat:"-2g" }}
+                {% endif %}
+            </dd>
+
+            {% if pedido.subtotal is not None %}
+                <dt class="col-sm-3">Subtotal</dt>
+                <dd class="col-sm-9">$ {{ pedido.subtotal|floatformat:"-2g" }}</dd>
+            {% endif %}
+
+            {% if pedido.indicaciones or pedido.extras or pedido.alergia_informada %}
+                <dt class="col-sm-3">Preparación</dt>
+                <dd class="col-sm-9">{% include 'pedidos/_indicaciones.html' %}</dd>
+            {% endif %}
 
             <dt class="col-sm-3">Estado</dt>
             <dd class="col-sm-9">{{ pedido.get_estado_display }}</dd>

@@ -15,6 +15,7 @@
 </nav>
 
 {% if pedidos %}
+<div class="table-responsive">
     <table class="table table-hover align-middle bg-white">
         <thead>
             <tr>
@@ -31,7 +32,10 @@
                 <tr>
                     <td>{{ pedido.pk }}</td>
                     <td>{{ pedido.mesa }}</td>
-                    <td>{{ pedido.plato }}</td>
+                    <td>
+                        <strong>{{ pedido.plato }}</strong>
+                        {% include 'pedidos/_indicaciones.html' %}
+                    </td>
                     <td>{{ pedido.cantidad }}</td>
                     <td>
                         {% if pedido.estado == 'pendiente' %}
@@ -60,6 +64,7 @@
             {% endfor %}
         </tbody>
     </table>
+</div>
 {% else %}
     <p class="text-secondary">No hay pedidos para mostrar.</p>
 {% endif %}
