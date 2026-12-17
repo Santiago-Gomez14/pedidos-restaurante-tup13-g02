@@ -14,7 +14,9 @@ urlpatterns = [
     path('salon/<int:pk>/ubicar/', views.ubicar, name='ubicar'),
     path('salon/<int:pk>/liberar/', views.liberar, name='liberar'),
     path('salon/armar/', views.armar, name='armar'),
+    path('salon/armar/mesa/nueva/', views.nueva_mesa_en_plano, name='nueva_en_plano'),
     path('salon/armar/mesa/<int:pk>/', views.armar_mesa, name='armar_mesa'),
+    path('salon/armar/mesa/<int:pk>/datos/', views.armar_datos, name='armar_datos'),
     path('salon/armar/elemento/<int:pk>/', views.armar_elemento, name='armar_elemento'),
     path('salon/armar/elemento/nuevo/', views.nuevo_elemento, name='nuevo_elemento'),
 ]
