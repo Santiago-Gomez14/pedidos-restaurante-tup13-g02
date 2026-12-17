@@ -31,7 +31,12 @@
             {% for pedido in pedidos %}
                 <tr>
                     <td>{{ pedido.pk }}</td>
-                    <td><a href="{% url 'pedidos:cuenta' %}?mesa={{ pedido.mesa.pk }}">{{ pedido.mesa }}</a></td>
+                    <td>
+                        {{ pedido.mesa }}
+                        {% if pedido.es_de_la_ocupacion_actual %}
+                            <div><a class="small" href="{% url 'pedidos:cuenta' %}?mesa={{ pedido.mesa.pk }}">Ver cuenta actual</a></div>
+                        {% endif %}
+                    </td>
                     <td>
                         <strong>{{ pedido.plato }}</strong>
                         {% include 'pedidos/_indicaciones.html' %}

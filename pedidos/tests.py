@@ -465,3 +465,23 @@ class CuentaIncompletaTest(DatosDePrueba):
         respuesta = self.client.get(reverse('pedidos:cuenta') + f'?mesa={self.mesa.pk}')
         self.assertNotContains(respuesta, 'Cuenta incompleta')
         self.assertContains(respuesta, 'Total $ 5.000')
+
+
+class EnlaceCuentaDesdeCocinaTest(DatosDePrueba):
+
+    def test_historial_de_un_grupo_anterior_no_enlaza_la_cuenta(self):
+        anterior = crear_pedidos(self.mesa, {self.ravioles.pk: 1})[0]
+        for _ in range(3):
+            avanzar_estado(anterior)
+        liberar_mesa(self.mesa)
+        ubicar_clientes(self.mesa, 2)
+        anterior.refresh_from_db()
+        self.assertFalse(anterior.es_de_la_ocupacion_actual)
+        respuesta = self.client.get(reverse('pedidos:lista') + '?estado=entregado')
+        self.assertContains(respuesta, 'Ravioles')
+        self.assertNotContains(respuesta, 'Ver cuenta actual')
+
+    def test_pedido_del_grupo_actual_enlaza_la_cuenta(self):
+        crear_pedidos(self.mesa, {self.ravioles.pk: 1})
+        respuesta = self.client.get(reverse('pedidos:lista'))
+        self.assertContains(respuesta, 'Ver cuenta actual')
