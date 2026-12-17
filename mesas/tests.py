@@ -4,8 +4,9 @@ from django.contrib.auth.models import User
 from django.core.exceptions import ValidationError
 from django.db import connection
 from django.db.migrations.executor import MigrationExecutor
-from django.test import TestCase, TransactionTestCase
-from django.urls import reverse
+from django.http import HttpResponse
+from django.test import TestCase, TransactionTestCase, override_settings
+from django.urls import include, path, reverse
 from django.utils import timezone
 
 from mesas.models import PLANO_ALTO, PLANO_ANCHO, ElementoPlano, Mesa
@@ -665,4 +666,110 @@ class AdminOcupacionSoloLecturaTest(TestCase):
         })
         mesa.refresh_from_db()
         self.assertEqual(mesa.capacidad, 6)
+
+
+# Rutas del proyecto con y sin una pantalla "pedidos:crear" de prueba, para comprobar
+# el enlace "Tomar pedido" sin depender de si Pedidos ya está integrado en la rama.
+def _pantalla_de_pedido_de_prueba(request):
+    return HttpResponse('pantalla de pedidos')
+
+
+def _rutas_sin_pedidos():
+    from config import urls as rutas_del_proyecto
+
+    return [r for r in rutas_del_proyecto.urlpatterns if getattr(r, 'namespace', None) != 'pedidos']
+
+
+class RutasConPedidos:
+    urlpatterns = _rutas_sin_pedidos() + [path('pedidos/', include(
+        ([path('nuevo/', _pantalla_de_pedido_de_prueba, name='crear')], 'pedidos')
+    ))]
+
+
+class RutasSinPedidos:
+    urlpatterns = _rutas_sin_pedidos()
+
+
+CON_PEDIDOS = override_settings(ROOT_URLCONF=RutasConPedidos)
+SIN_PEDIDOS = override_settings(ROOT_URLCONF=RutasSinPedidos)
+
+
+class EstadoOperativoTest(TestCase):
+
+    def setUp(self):
+        self.libre = Mesa.objects.create(numero=1, capacidad=4)
+        self.ocupada = Mesa.objects.create(numero=2, capacidad=4)
+        ubicar_clientes(self.ocupada, 3)
+        self.cerrada = Mesa.objects.create(numero=3, capacidad=4, abierta=False)
+
+    def test_estado_usa_la_regla_del_plano(self):
+        self.assertEqual(self.libre.estado, 'libre')
+        self.assertEqual(Mesa.objects.get(pk=self.ocupada.pk).estado, 'ocupada')
+        self.assertEqual(self.cerrada.estado, 'cerrada')
+
+    def test_listado_muestra_libre_ocupada_y_cerrada(self):
+        respuesta = self.client.get(reverse('mesas:lista'))
+        self.assertContains(respuesta, '>Libre<')
+        self.assertContains(respuesta, '>Ocupada<')
+        self.assertContains(respuesta, '>Cerrada<')
+
+    def test_detalle_de_mesa_ocupada_muestra_las_personas(self):
+        respuesta = self.client.get(reverse('mesas:detalle', args=[self.ocupada.pk]))
+        self.assertContains(respuesta, '>Ocupada<')
+        self.assertContains(respuesta, '<strong>Personas:</strong> 3')
+
+    def test_detalle_de_mesa_libre_no_muestra_personas(self):
+        respuesta = self.client.get(reverse('mesas:detalle', args=[self.libre.pk]))
+        self.assertContains(respuesta, '>Libre<')
+        self.assertNotContains(respuesta, 'Personas:')
+
+
+class TomarPedidoDesdeMesasTest(TestCase):
+
+    def setUp(self):
+        self.libre = Mesa.objects.create(numero=1, capacidad=4)
+        self.ocupada = Mesa.objects.create(numero=2, capacidad=4)
+        ubicar_clientes(self.ocupada, 3)
+        self.cerrada = Mesa.objects.create(numero=3, capacidad=4, abierta=False)
+
+    @CON_PEDIDOS
+    def test_ubicar_clientes_vuelve_al_plano_con_la_mesa_elegida(self):
+        respuesta = self.client.post(reverse('mesas:ubicar', args=[self.libre.pk]), {
+            'personas': 3, 'sillas_extra': 0,
+        })
+        self.assertRedirects(respuesta, reverse('mesas:plano') + f'?mesa={self.libre.pk}')
+        self.libre.refresh_from_db()
+        self.assertEqual(self.libre.estado, 'ocupada')
+
+    @CON_PEDIDOS
+    def test_detalle_de_mesa_ocupada_ofrece_tomar_pedido(self):
+        respuesta = self.client.get(reverse('mesas:detalle', args=[self.ocupada.pk]))
+        self.assertContains(respuesta, 'Tomar pedido')
+        self.assertContains(respuesta, f'href="/pedidos/nuevo/?mesa={self.ocupada.pk}"')
+
+    @CON_PEDIDOS
+    def test_mesa_libre_o_cerrada_no_ofrece_tomar_pedido(self):
+        for mesa in (self.libre, self.cerrada):
+            respuesta = self.client.get(reverse('mesas:detalle', args=[mesa.pk]))
+            self.assertNotContains(respuesta, 'Tomar pedido')
+            plano = self.client.get(reverse('mesas:plano') + f'?mesa={mesa.pk}')
+            self.assertNotContains(plano, 'Tomar pedido')
+
+    @CON_PEDIDOS
+    def test_el_plano_conserva_tomar_pedido(self):
+        respuesta = self.client.get(reverse('mesas:plano') + f'?mesa={self.ocupada.pk}')
+        self.assertContains(respuesta, f'href="/pedidos/nuevo/?mesa={self.ocupada.pk}"')
+
+    @SIN_PEDIDOS
+    def test_sin_pedidos_integrado_las_pantallas_cargan_igual(self):
+        detalle = self.client.get(reverse('mesas:detalle', args=[self.ocupada.pk]))
+        self.assertEqual(detalle.status_code, 200)
+        self.assertNotContains(detalle, 'Tomar pedido')
+        plano = self.client.get(reverse('mesas:plano') + f'?mesa={self.ocupada.pk}')
+        self.assertEqual(plano.status_code, 200)
+
+    def test_el_boton_del_plano_dice_ubicar_clientes(self):
+        respuesta = self.client.get(reverse('mesas:plano') + f'?mesa={self.libre.pk}')
+        self.assertContains(respuesta, 'Ubicar clientes')
+        self.assertNotContains(respuesta, 'Ubicar y tomar pedido')
 

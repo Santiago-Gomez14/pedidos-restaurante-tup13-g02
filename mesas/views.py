@@ -26,7 +26,10 @@ def lista(request):
 
 def detalle(request, pk):
     mesa = get_object_or_404(Mesa, pk=pk)
-    return render(request, 'mesas/detalle.html', {'mesa': mesa})
+    return render(request, 'mesas/detalle.html', {
+        'mesa': mesa,
+        'url_tomar_pedido': _url_tomar_pedido(mesa) if mesa.estado == 'ocupada' else None,
+    })
 
 
 def crear(request):
@@ -136,11 +139,10 @@ def ubicar(request, pk):
         except ValidationError as error:
             messages.error(request, error.messages[0])
         else:
+            # Sentar a los clientes y tomar el pedido son dos momentos distintos:
+            # se vuelve al plano con la mesa elegida, y "Tomar pedido" queda a mano
+            # para cuando el grupo esté listo.
             messages.success(request, f'Clientes ubicados en la {mesa}.')
-            url = _url_tomar_pedido(mesa)
-            if url:
-                return redirect(url)
-            return redirect('mesas:plano')
     else:
         for errores in form.errors.values():
             messages.error(request, errores[0])
