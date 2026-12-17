@@ -27,9 +27,9 @@ def menu_disponible():
 
 
 def menu_para_mozo():
-    """Como menu_disponible, pero incluye los platos pausados para mostrarlos en gris.
-
-    Cada plato trae plato.activo: el mozo los ve, pero sin botón para agregarlos.
+    """
+    Igual que menu_disponible(), pero incluye los platos pausados
+    (activo=False) para que la carta del mozo los muestre en gris.
     """
     platos_por_categoria = {}
     variantes = Prefetch(
@@ -47,7 +47,7 @@ def menu_para_mozo():
 
 
 def platos_no_disponibles():
-    """Nombres de los platos pausados hoy, para avisarle al mozo."""
+    """Devuelve los nombres de los platos pausados, ordenados por nombre."""
     return list(Plato.objects.filter(activo=False).order_by('nombre').values_list('nombre', flat=True))
 
 

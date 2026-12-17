@@ -248,16 +248,17 @@
     border-radius: 0.75rem;
     padding: 0.95rem 1.1rem;
 }
-/* Interruptor «Disponible / No disponible» de la lista (sin JavaScript: es un botón de formulario). */
+
+/* Interruptor de disponibilidad en la lista de platos */
 .platos-interruptor {
     display: inline-flex;
     align-items: center;
-    gap: .6rem;
+    gap: 0.6rem;
     min-height: 44px;
     padding: 0;
     border: 0;
-    background: transparent;
-    font-size: .875rem;
+    background: none;
+    font-size: 0.875rem;
     font-weight: 600;
     color: #B42318;
 }
@@ -268,15 +269,16 @@
 
 .platos-interruptor-pista {
     position: relative;
+    display: inline-block;
+    flex-shrink: 0;
     width: 46px;
     height: 26px;
     border-radius: 13px;
-    background: #CED4DA;
-    flex-shrink: 0;
+    background-color: #CED4DA;
 }
 
 .platos-interruptor.encendido .platos-interruptor-pista {
-    background: #174A70;
+    background-color: #174A70;
 }
 
 .platos-interruptor-bolita {
@@ -286,8 +288,8 @@
     width: 20px;
     height: 20px;
     border-radius: 50%;
-    background: #fff;
-    box-shadow: 0 1px 2px rgb(0 0 0 / 20%);
+    background-color: #fff;
+    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.25);
 }
 
 .platos-interruptor.encendido .platos-interruptor-bolita {
@@ -296,10 +298,10 @@
 
 .platos-interruptor:focus-visible {
     outline: 2px solid #174A70;
-    outline-offset: 3px;
-    border-radius: 6px;
+    outline-offset: 2px;
+    border-radius: 0.4rem;
 }
 
 .platos-fila-pausada td > *:not(form) {
-    opacity: .55;
+    opacity: 0.55;
 }

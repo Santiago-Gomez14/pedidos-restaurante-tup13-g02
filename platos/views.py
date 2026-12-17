@@ -116,14 +116,17 @@ def toggle_activo(request, plato_id):
             return _volver(request)
         estado = 'activado' if activo else 'desactivado'
         messages.info(request, f'El plato "{plato.nombre}" fue {estado}.')
-    return _volver(request)
+        return _volver(request)
+    return redirect('platos:lista')
 
 
 def _volver(request):
-    """Vuelve a la lista como estaba (filtro y fila), si la dirección es de este sitio."""
+    """Vuelve a la dirección de "siguiente" si es de este sitio; si no, a la lista."""
     siguiente = request.POST.get('siguiente', '')
-    if siguiente and url_has_allowed_host_and_scheme(
-        siguiente, allowed_hosts={request.get_host()}, require_https=request.is_secure(),
+    if url_has_allowed_host_and_scheme(
+        siguiente,
+        allowed_hosts={request.get_host()},
+        require_https=request.is_secure(),
     ):
         return redirect(siguiente)
     return redirect('platos:lista')
