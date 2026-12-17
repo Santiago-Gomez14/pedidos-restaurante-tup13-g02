@@ -1,8 +1,10 @@
 from django.core.exceptions import ValidationError
 from django.db import transaction
 
+from mesas.models import Mesa
 from platos.models import Plato
 
+from . import borrador
 from .models import Pedido
 
 
@@ -38,11 +40,50 @@ def crear_pedidos(mesa, cantidades):
     pedidos = []
     with transaction.atomic():
         for plato_id, cantidad in elegidos.items():
-            pedido = Pedido(mesa=mesa, plato=platos_por_id[plato_id], cantidad=cantidad)
+            plato = platos_por_id[plato_id]
+            pedido = Pedido(mesa=mesa, plato=plato, cantidad=cantidad, precio_unitario=plato.precio)
             pedido.full_clean()
             pedido.save()
             pedidos.append(pedido)
     return pedidos
+
+
+@transaction.atomic
+def confirmar_borrador(mesa, datos):
+    mesa_actual = Mesa.objects.select_for_update().filter(pk=mesa.pk).first()
+    validar_mesa(mesa_actual)
+    borrador.comprobar_ocupacion(datos, mesa_actual)
+    if Pedido.objects.filter(envio_id=datos['id']).exists():
+        return False
+
+    resumen = borrador.resumir(datos['lineas'], bloquear=True)
+    if not resumen:
+        raise ValidationError('Agregá al menos un plato.')
+    errores = [error for linea in resumen for error in linea.errores]
+    if errores:
+        raise ValidationError(errores)
+    revision_anterior = datos.get('revision', [])
+    revision_actual = borrador.revisar(resumen)
+    if [linea[0] for linea in revision_anterior] != [linea[0] for linea in revision_actual]:
+        raise ValidationError('Revisá los precios del resumen antes de enviar el pedido.')
+    if revision_anterior != revision_actual:
+        raise ValidationError('Cambió la preparación de un plato. Revisá las indicaciones antes de enviarlo.')
+
+    # La primera línea identifica el envío completo y evita guardarlo dos veces.
+    for numero, linea in enumerate(resumen):
+        pedido = Pedido(
+            mesa=mesa_actual,
+            plato=linea.plato,
+            cantidad=linea.datos['cantidad'],
+            precio_unitario=linea.precio_unitario,
+            indicaciones=linea.indicaciones,
+            extras=linea.extras,
+            alergia_informada=linea.datos['alergia'],
+            envio_id=datos['id'] if numero == 0 else None,
+        )
+        pedido.full_clean()
+        pedido.save()
+    return True
 
 
 def avanzar_estado(pedido, desde=None):

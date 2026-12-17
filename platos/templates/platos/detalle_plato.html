@@ -45,7 +45,7 @@
                 </div>
                 <div class="platos-ficha-fila">
                     <span class="text-muted">Precio</span>
-                    <span class="fw-bold text-end">$ {{ plato.precio }}</span>
+                    <span class="fw-bold text-end">{% if plato.precio is None %}Pendiente{% else %}$ {{ plato.precio }}{% endif %}</span>
                 </div>
                 <div class="platos-ficha-fila">
                     <span class="text-muted">Disponibilidad</span>
@@ -61,6 +61,12 @@
                     <div class="platos-ficha-fila">
                         <span class="text-muted">Descripción</span>
                         <span class="fw-semibold text-end" style="max-width: 65%;">{{ plato.descripcion }}</span>
+                    </div>
+                {% endif %}
+                {% if plato.acompanamiento_incluido %}
+                    <div class="platos-ficha-fila">
+                        <span class="text-muted">Acompañamiento incluido</span>
+                        <span class="fw-semibold text-end">{{ plato.acompanamiento_incluido }}</span>
                     </div>
                 {% endif %}
             </div>

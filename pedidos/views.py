@@ -1,11 +1,17 @@
+from sqlite3 import SQLITE_BUSY, SQLITE_LOCKED
+
 from django.contrib import messages
 from django.core.exceptions import ValidationError
+from django.db import OperationalError
 from django.shortcuts import get_object_or_404, redirect, render
+from django.views.decorators.http import require_http_methods
 
 from mesas.models import Mesa
+from platos.models import OpcionPlato, Plato
+from platos.servicios import menu_disponible
 
-from . import servicios
-from .forms import TomaPedidoForm
+from . import borrador, servicios
+from .forms import LineaPedidoForm
 from .models import Pedido
 
 
@@ -32,34 +38,111 @@ def detalle(request, pk):
     return render(request, 'pedidos/detalle.html', {'pedido': pedido})
 
 
+@require_http_methods(['GET', 'POST'])
 def crear(request):
-    mesa = None
     mesa_id = request.GET.get('mesa', '')
-    if mesa_id.isdigit():
+    mesa = None
+    if mesa_id.isascii() and mesa_id.isdecimal() and len(mesa_id) <= 19:
         mesa = Mesa.objects.filter(pk=mesa_id).first()
-
     try:
         servicios.validar_mesa(mesa)
+        if request.method == 'POST':
+            pedido = borrador.recuperar(request.POST.get('borrador', ''), mesa)
+        else:
+            pedido = borrador.abrir(mesa)
     except ValidationError as error:
-        return render(request, 'pedidos/crear.html', {
-            'mesa': mesa,
-            'error_mesa': error.messages[0],
-        })
+        return render(request, 'pedidos/carta.html', {'mesa': mesa, 'error_mesa': error.messages[0]})
 
+    contexto = {'mesa': mesa}
     if request.method == 'POST':
-        form = TomaPedidoForm(request.POST)
-        if form.is_valid():
+        if request.POST.get('accion') == 'confirmar':
+            contexto['revisando'] = True
             try:
-                servicios.crear_pedidos(mesa, form.cantidades())
+                enviado = servicios.confirmar_borrador(mesa, pedido)
             except ValidationError as error:
-                form.add_error(None, error)
+                contexto['error'] = error.messages[0]
+            except OperationalError as error:
+                codigo_sqlite = getattr(error.__cause__, 'sqlite_errorcode', 0)
+                if (codigo_sqlite & 0xff) not in (SQLITE_BUSY, SQLITE_LOCKED):
+                    raise
+                contexto['error'] = 'Otra operación está usando la base. Volvé a confirmar el pedido.'
             else:
-                messages.success(request, f'Pedido de la {mesa} enviado a cocina.')
+                if enviado:
+                    messages.success(request, f'Pedido de la {mesa} enviado a cocina.')
+                else:
+                    messages.info(request, f'El pedido de la {mesa} ya se envió a cocina.')
                 return redirect('mesas:plano')
-    else:
-        form = TomaPedidoForm()
+        else:
+            _procesar_carta(request.POST, pedido, contexto)
 
-    return render(request, 'pedidos/crear.html', {'mesa': mesa, 'form': form})
+    resumen = borrador.resumir(pedido['lineas'])
+    contexto['resumen'] = resumen
+    pedido.pop('revision', None)
+    if resumen and all(not detalle.errores for detalle in resumen):
+        contexto['total'] = sum(detalle.subtotal for detalle in resumen)
+        if contexto.get('revisando'):
+            pedido['revision'] = borrador.revisar(resumen)
+    contexto['token'] = borrador.firmar(pedido)
+    if not contexto.get('form') and not contexto.get('revisando'):
+        contexto['categorias'] = [
+            (categoria, [
+                {'plato': plato, 'habitual': borrador.datos_habituales(plato.variantes_carta)}
+                for plato in platos
+            ])
+            for categoria, platos in menu_disponible()
+        ]
+    return render(request, 'pedidos/carta.html', contexto)
+
+
+def _procesar_carta(datos, pedido, contexto):
+    accion, _, valor = datos.get('accion', '').partition(':')
+    if accion == 'carta':
+        return
+    if accion == 'revisar':
+        contexto['revisando'] = bool(pedido['lineas'])
+        if not contexto['revisando']:
+            contexto['error'] = 'Agregá al menos un plato.'
+        return
+
+    if not valor.isascii() or not valor.isdecimal() or len(valor) > 19:
+        contexto['error'] = 'Elegí un plato o una línea del pedido.'
+        return
+    objetivo = int(valor)
+    linea = None
+    if accion in ('editar', 'actualizar', 'quitar'):
+        if objetivo >= len(pedido['lineas']):
+            contexto['error'] = 'La línea elegida ya no está en el pedido.'
+            return
+        if accion == 'quitar':
+            pedido['lineas'].pop(objetivo)
+            return
+        linea = pedido['lineas'][objetivo]
+
+    plato_id = linea['plato_id'] if linea else objetivo
+    plato = Plato.objects.filter(pk=plato_id, activo=True).prefetch_related('opciones').first()
+    if not plato:
+        contexto['error'] = f'Ya no está disponible: {linea["nombre"]}.' if linea else 'El plato ya no está disponible.'
+        return
+    if accion == 'habitual':
+        variantes = [opcion for opcion in plato.opciones.all() if opcion.tipo == OpcionPlato.Tipo.VARIANTE]
+        datos = borrador.datos_habituales(variantes)
+        if datos is None:
+            accion = 'personalizar'
+    elif accion not in ('personalizar', 'editar', 'agregar', 'actualizar'):
+        contexto['error'] = 'La acción elegida no está disponible.'
+        return
+
+    guardar = accion in ('habitual', 'agregar', 'actualizar')
+    form = LineaPedidoForm(datos if guardar else None, plato=plato, linea=linea)
+    if guardar and form.is_valid():
+        if linea:
+            pedido['lineas'][objetivo] = form.linea()
+        else:
+            pedido['lineas'].append(form.linea())
+        return
+
+    contexto['form'] = form
+    contexto['accion_guardar'] = f'actualizar:{objetivo}' if linea else f'agregar:{plato.pk}'
 
 
 def avanzar(request, pk):
@@ -67,7 +150,7 @@ def avanzar(request, pk):
 
     if request.method == 'POST':
         try:
-             servicios.avanzar_estado(pedido, desde=request.POST.get('desde', ''))
+            servicios.avanzar_estado(pedido, desde=request.POST.get('desde', ''))
         except ValidationError as error:
             messages.error(request, error.messages[0])
         else:

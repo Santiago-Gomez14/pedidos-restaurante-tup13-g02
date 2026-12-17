@@ -5,8 +5,8 @@ from django.test import TestCase
 from django.urls import reverse
 
 from mesas.models import Mesa
-from mesas.servicios import eliminar_mesa
-from platos.models import Plato
+from mesas.servicios import eliminar_mesa, liberar_mesa, ubicar_clientes
+from platos.models import OpcionPlato, Plato
 
 from .models import Pedido
 from .servicios import avanzar_estado, crear_pedidos
@@ -15,7 +15,8 @@ from .servicios import avanzar_estado, crear_pedidos
 class DatosDePrueba(TestCase):
 
     def setUp(self):
-        self.mesa = Mesa.objects.create(numero=1, capacidad=4, personas=2)
+        self.mesa = Mesa.objects.create(numero=1, capacidad=4)
+        ubicar_clientes(self.mesa, 2)
         self.mesa_sin_clientes = Mesa.objects.create(numero=2, capacidad=4)
         self.mesa_cerrada = Mesa.objects.create(numero=3, capacidad=4, abierta=False)
         self.ravioles = Plato.objects.create(
@@ -27,6 +28,10 @@ class DatosDePrueba(TestCase):
         self.no_disponible = Plato.objects.create(
             nombre='Locro', categoria='platos_calientes', precio=Decimal('6000.00'), activo=False
         )
+
+    def post_carta(self, anterior, accion, **datos):
+        url = reverse('pedidos:crear') + f'?mesa={self.mesa.pk}'
+        return self.client.post(url, {'borrador': anterior.context['token'], 'accion': accion, **datos})
 
 
 class PedidoModeloTest(DatosDePrueba):
@@ -115,10 +120,11 @@ class PedidoVistaTest(DatosDePrueba):
         self.assertContains(respuesta, 'Primero ubicá a los clientes')
 
     def test_post_crea_pedidos_y_vuelve_al_salon(self):
-        respuesta = self.client.post(
-            reverse('pedidos:crear') + f'?mesa={self.mesa.pk}',
-            {f'plato_{self.ravioles.pk}': 2, f'plato_{self.flan.pk}': 1},
-        )
+        carta = self.client.get(reverse('pedidos:crear') + f'?mesa={self.mesa.pk}')
+        pedido = self.post_carta(carta, f'agregar:{self.ravioles.pk}', cantidad=2)
+        pedido = self.post_carta(pedido, f'habitual:{self.flan.pk}')
+        resumen = self.post_carta(pedido, 'revisar')
+        respuesta = self.post_carta(resumen, 'confirmar')
         self.assertRedirects(respuesta, reverse('mesas:plano'))
         self.assertEqual(Pedido.objects.count(), 2)
 
@@ -143,6 +149,12 @@ class PedidoVistaTest(DatosDePrueba):
         pedido.refresh_from_db()
         self.assertEqual(pedido.estado, Pedido.Estado.EN_PREPARACION)
 
+    def test_detalle_de_pedido_anterior_muestra_precio_historico_no_registrado(self):
+        pedido = Pedido.objects.create(mesa=self.mesa, plato=self.ravioles, cantidad=1)
+        respuesta = self.client.get(reverse('pedidos:detalle', args=[pedido.pk]))
+        self.assertContains(respuesta, 'Precio histórico no registrado')
+        self.assertNotContains(respuesta, '$ 5.000')
+
 
 class EliminarMesaConPedidosTest(DatosDePrueba):
 
@@ -163,12 +175,13 @@ class PlatoDesactivadoTest(DatosDePrueba):
         self.assertEqual(Pedido.objects.count(), 0)
 
     def test_plato_desactivado_despues_de_abrir_el_formulario(self):
+        carta = self.client.get(reverse('pedidos:crear') + f'?mesa={self.mesa.pk}')
+        pedido = self.post_carta(carta, f'habitual:{self.ravioles.pk}')
+        pedido = self.post_carta(pedido, f'agregar:{self.flan.pk}', cantidad=2)
+        resumen = self.post_carta(pedido, 'revisar')
         self.flan.activo = False
         self.flan.save()
-        respuesta = self.client.post(
-            reverse('pedidos:crear') + f'?mesa={self.mesa.pk}',
-            {f'plato_{self.ravioles.pk}': 1, f'plato_{self.flan.pk}': 2},
-        )
+        respuesta = self.post_carta(resumen, 'confirmar')
         self.assertEqual(respuesta.status_code, 200)
         self.assertContains(respuesta, 'Ya no está disponible: Flan')
         self.assertEqual(Pedido.objects.count(), 0)
@@ -194,3 +207,177 @@ class DobleEnvioTest(DatosDePrueba):
         self.pedido.refresh_from_db()
         self.assertEqual(self.pedido.estado, Pedido.Estado.EN_PREPARACION)
         self.assertContains(respuesta, 'ya está en')
+
+
+class CartaPersonalizadaTest(TestCase):
+    @classmethod
+    def setUpTestData(cls):
+        cls.mesa = Mesa.objects.create(numero=4, capacidad=4)
+        ubicar_clientes(cls.mesa, 2)
+        cls.florencia = Plato.objects.create(
+            nombre='Florencia', categoria='ensaladas_especiales', precio=Decimal('7000.00'),
+        )
+        cls.aceitunas = OpcionPlato.objects.create(
+            plato=cls.florencia, tipo=OpcionPlato.Tipo.INGREDIENTE,
+            nombre='aceitunas negras', recargo=0, activa=True,
+        )
+        cls.hamburguesa = Plato.objects.create(
+            nombre='Hamburguesa', categoria='sandwiches_calientes',
+            acompanamiento_incluido='Papas rústicas', precio=Decimal('8000.00'),
+        )
+        cls.sola = OpcionPlato.objects.create(
+            plato=cls.hamburguesa, tipo=OpcionPlato.Tipo.VARIANTE,
+            nombre='Sola', recargo=0, activa=True, habitual=True,
+        )
+        cls.con_queso = OpcionPlato.objects.create(
+            plato=cls.hamburguesa, tipo=OpcionPlato.Tipo.VARIANTE,
+            nombre='Con queso', recargo=Decimal('500.00'), activa=True,
+        )
+
+    def setUp(self):
+        self.url = f"{reverse('pedidos:crear')}?mesa={self.mesa.pk}"
+
+    def enviar(self, anterior, accion, **datos):
+        return self.client.post(self.url, {
+            'borrador': anterior.context['token'],
+            'accion': accion,
+            **datos,
+        })
+
+    def test_separa_dos_florencia_y_muestra_la_alerta_solo_en_la_segunda(self):
+        ficha = self.client.get(reverse('mesas:detalle', args=[self.mesa.pk]))
+        self.assertContains(ficha, f'href="{self.url}"')
+        carta = self.client.get(self.url)
+        habitual = self.enviar(carta, f'habitual:{self.florencia.pk}')
+        personalizada = self.enviar(habitual, f'personalizar:{self.florencia.pk}')
+        pedido = self.enviar(
+            personalizada, f'agregar:{self.florencia.pk}',
+            cantidad=1, ingrediente=[self.aceitunas.pk],
+            alergia_informada='on', detalle_alergia='Alergia a las aceitunas negras',
+        )
+        resumen = self.enviar(pedido, 'revisar')
+        self.assertContains(resumen, 'Pedido · Mesa 4')
+        self.assertContains(resumen, 'Alergia informada', count=1)
+        self.assertContains(resumen, 'Sin aceitunas negras')
+        self.assertEqual([linea.datos['alergia'] for linea in resumen.context['resumen']], [
+            '', 'Alergia a las aceitunas negras',
+        ])
+        self.assertEqual(Pedido.objects.count(), 0)
+        self.assertRedirects(self.enviar(resumen, 'confirmar'), reverse('mesas:plano'))
+        primera, segunda = Pedido.objects.order_by('pk')
+        self.assertEqual(primera.alergia_informada, '')
+        self.assertEqual(segunda.alergia_informada, 'Alergia a las aceitunas negras')
+        self.assertIn('Sin aceitunas negras', segunda.indicaciones)
+
+        cocina = self.client.get(reverse('pedidos:lista'))
+        self.assertContains(cocina, 'Alergia informada', count=1)
+        self.assertContains(cocina, 'alert-danger')
+        self.assertContains(cocina, 'Sin aceitunas negras')
+        self.client.post(reverse('pedidos:avanzar', args=[segunda.pk]), {'desde': 'pendiente'})
+        cocina = self.client.get(reverse('pedidos:lista') + '?estado=en_preparacion')
+        self.assertContains(cocina, 'Alergia a las aceitunas negras')
+        self.assertContains(self.client.get(reverse('pedidos:detalle', args=[segunda.pk])), 'Alergia informada')
+
+    def test_hamburguesa_con_queso_incluye_papas_y_calcula_el_recargo(self):
+        carta = self.client.get(self.url)
+        pedido = self.enviar(carta, f'agregar:{self.hamburguesa.pk}', cantidad=2, variante=self.con_queso.pk)
+        resumen = self.enviar(pedido, 'revisar')
+        self.assertContains(resumen, 'Con queso')
+        self.assertContains(resumen, 'papas rústicas')
+        self.assertEqual(resumen.context['resumen'][0].precio_unitario, Decimal('8500.00'))
+        self.assertEqual(resumen.context['total'], Decimal('17000.00'))
+        self.assertRedirects(self.enviar(resumen, 'confirmar'), reverse('mesas:plano'))
+        guardado = Pedido.objects.get()
+        self.assertIn('papas rústicas', guardado.indicaciones)
+        self.assertIn('Con queso', guardado.indicaciones)
+        self.assertEqual(guardado.precio_unitario, Decimal('8500.00'))
+
+    def test_quitar_un_ingrediente_sin_marcar_alergia_solo_cambia_la_preparacion(self):
+        carta = self.client.get(self.url)
+        pedido = self.enviar(
+            carta, f'agregar:{self.florencia.pk}',
+            cantidad=1, ingrediente=[self.aceitunas.pk], detalle_alergia='Aceitunas negras',
+        )
+        resumen = self.enviar(pedido, 'revisar')
+        self.assertContains(resumen, 'Sin aceitunas negras')
+        self.assertNotContains(resumen, 'Alergia informada')
+        self.enviar(resumen, 'confirmar')
+        self.assertEqual(Pedido.objects.get().alergia_informada, '')
+
+    def test_marcar_alergia_requiere_escribir_lo_que_informo_el_cliente(self):
+        carta = self.client.get(self.url)
+        respuesta = self.enviar(carta, f'agregar:{self.florencia.pk}', cantidad=1, alergia_informada='on')
+        self.assertContains(respuesta, 'Escribí qué alergia informó el cliente.')
+        self.assertEqual(respuesta.context['resumen'], [])
+
+    def test_opcion_de_otro_plato_se_rechaza(self):
+        carta = self.client.get(self.url)
+        respuesta = self.enviar(carta, f'agregar:{self.hamburguesa.pk}', cantidad=1, variante=self.aceitunas.pk)
+        self.assertContains(respuesta, 'La opción seleccionada ya no está disponible para este plato.')
+        self.assertEqual(respuesta.context['resumen'], [])
+
+    def test_opcion_desactivada_preserva_el_borrador(self):
+        carta = self.client.get(self.url)
+        habitual = self.enviar(carta, f'habitual:{self.florencia.pk}')
+        pedido = self.enviar(habitual, f'agregar:{self.hamburguesa.pk}', cantidad=1, variante=self.con_queso.pk)
+        resumen = self.enviar(pedido, 'revisar')
+        OpcionPlato.objects.filter(pk=self.con_queso.pk).update(activa=False)
+        respuesta = self.enviar(resumen, 'confirmar')
+        self.assertContains(respuesta, 'Ya no está disponible la opción Con queso para Hamburguesa.')
+        self.assertEqual([linea.nombre for linea in respuesta.context['resumen']], ['Florencia', 'Hamburguesa'])
+        self.assertEqual(Pedido.objects.count(), 0)
+        respuesta = self.enviar(respuesta, 'quitar:1')
+        respuesta = self.enviar(respuesta, 'revisar')
+        self.assertRedirects(self.enviar(respuesta, 'confirmar'), reverse('mesas:plano'))
+        self.assertEqual(Pedido.objects.get().plato, self.florencia)
+
+    def test_borrador_anterior_se_rechaza_si_la_mesa_cambia_de_grupo(self):
+        carta = self.client.get(self.url)
+        pedido = self.enviar(carta, f'habitual:{self.florencia.pk}')
+        resumen = self.enviar(pedido, 'revisar')
+        liberar_mesa(self.mesa)
+        ubicar_clientes(self.mesa, 2)
+        respuesta = self.enviar(resumen, 'confirmar')
+        self.assertContains(respuesta, 'Cambió el grupo de la Mesa 4.')
+        self.assertEqual(Pedido.objects.count(), 0)
+
+    def test_el_detalle_conserva_precio_y_extras_del_momento_del_pedido(self):
+        extra = OpcionPlato.objects.create(
+            plato=self.hamburguesa, tipo=OpcionPlato.Tipo.EXTRA, nombre='Huevo frito', recargo=250, activa=True,
+        )
+        carta = self.client.get(self.url)
+        pedido = self.enviar(
+            carta, f'agregar:{self.hamburguesa.pk}', cantidad=1, variante=self.con_queso.pk, extra=[extra.pk],
+        )
+        resumen = self.enviar(pedido, 'revisar')
+        self.enviar(resumen, 'confirmar')
+        Plato.objects.filter(pk=self.hamburguesa.pk).update(precio=9999)
+        OpcionPlato.objects.filter(pk=extra.pk).update(nombre='Huevo revuelto', recargo=500)
+        guardado = Pedido.objects.get()
+        detalle = self.client.get(reverse('pedidos:detalle', args=[guardado.pk]))
+        self.assertEqual(guardado.precio_unitario, Decimal('8750.00'))
+        self.assertContains(detalle, 'Huevo frito')
+        self.assertContains(detalle, '$ 8.750')
+        self.assertNotContains(detalle, '$ 9.999')
+        self.assertNotContains(detalle, 'Huevo revuelto')
+
+    def test_precio_cambiado_antes_de_confirmar_requiere_otro_resumen(self):
+        carta = self.client.get(self.url)
+        pedido = self.enviar(carta, f'habitual:{self.florencia.pk}')
+        resumen = self.enviar(pedido, 'revisar')
+        Plato.objects.filter(pk=self.florencia.pk).update(precio=7500)
+        respuesta = self.enviar(resumen, 'confirmar')
+        self.assertContains(respuesta, 'Revisá los precios del resumen antes de enviar el pedido.')
+        self.assertEqual(respuesta.context['total'], Decimal('7500.00'))
+        self.assertFalse(Pedido.objects.exists())
+        self.assertRedirects(self.enviar(respuesta, 'confirmar'), reverse('mesas:plano'))
+        self.assertEqual(Pedido.objects.get().precio_unitario, Decimal('7500.00'))
+
+    def test_doble_confirmacion_guarda_un_solo_envio(self):
+        carta = self.client.get(self.url)
+        pedido = self.enviar(carta, f'habitual:{self.florencia.pk}')
+        pedido = self.enviar(pedido, f'habitual:{self.hamburguesa.pk}')
+        resumen = self.enviar(pedido, 'revisar')
+        self.enviar(resumen, 'confirmar')
+        self.assertRedirects(self.enviar(resumen, 'confirmar'), reverse('mesas:plano'))
+        self.assertEqual(Pedido.objects.count(), 2)

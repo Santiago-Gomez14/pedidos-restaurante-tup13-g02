@@ -5,9 +5,9 @@ from .models import Plato
 class PlatoForm(forms.ModelForm):
     class Meta:
         model = Plato
-        fields = ['nombre', 'categoria', 'precio', 'descripcion', 'activo']
+        fields = ['nombre', 'categoria', 'precio', 'descripcion', 'acompanamiento_incluido', 'activo']
         help_texts = {
-            'precio': 'Ingresá el precio en pesos argentinos.',
+            'precio': 'Ingresá el precio en pesos argentinos. Podés dejarlo pendiente si el plato está desactivado.',
         }
         widgets = {
             'nombre': forms.TextInput(attrs={
@@ -28,6 +28,7 @@ class PlatoForm(forms.ModelForm):
                 'rows': 3,
                 'placeholder': 'Ingredientes principales o detalle del plato (opcional)',
             }),
+            'acompanamiento_incluido': forms.TextInput(attrs={'class': 'form-control'}),
             'activo': forms.CheckboxInput(attrs={
                 'class': 'form-check-input',
             }),

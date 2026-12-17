@@ -1,8 +1,8 @@
 """Reglas de negocio del módulo platos para CornerUp!."""
 
 from django.core.exceptions import ValidationError
-from django.db.models import ProtectedError
-from .models import Plato
+from django.db.models import Prefetch, ProtectedError
+from .models import OpcionPlato, Plato
 
 
 def menu_disponible():
@@ -12,7 +12,10 @@ def menu_disponible():
     y ordenando los platos alfabéticamente por nombre.
     """
     platos_por_categoria = {}
-    for plato in Plato.objects.filter(activo=True).order_by('nombre'):
+    variantes = Prefetch(
+        'opciones', queryset=OpcionPlato.objects.filter(tipo=OpcionPlato.Tipo.VARIANTE), to_attr='variantes_carta',
+    )
+    for plato in Plato.objects.filter(activo=True).prefetch_related(variantes).order_by('nombre'):
         platos_por_categoria.setdefault(plato.categoria, []).append(plato)
 
     resultado = []

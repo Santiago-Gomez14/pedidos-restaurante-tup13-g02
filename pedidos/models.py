@@ -32,6 +32,13 @@ class Pedido(models.Model):
         default=Estado.PENDIENTE,
     )
     creado = models.DateTimeField('creado', auto_now_add=True)
+    precio_unitario = models.DecimalField(
+        'precio unitario aplicado', max_digits=14, decimal_places=2, null=True, blank=True,
+    )
+    indicaciones = models.TextField(blank=True)
+    extras = models.TextField(blank=True)
+    alergia_informada = models.CharField(max_length=500, blank=True)
+    envio_id = models.UUIDField(unique=True, null=True, editable=False)
 
     class Meta:
         verbose_name = 'pedido'
@@ -55,3 +62,9 @@ class Pedido(models.Model):
             return self.Estado(self.siguiente_estado()).label
         except ValidationError:
             return ''
+
+    @property
+    def subtotal(self):
+        if self.precio_unitario is not None:
+            return self.precio_unitario * self.cantidad
+        return None
