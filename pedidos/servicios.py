@@ -123,6 +123,10 @@ def total(pedidos):
     return sum((pedido.subtotal for pedido in pedidos if pedido.subtotal is not None), Decimal('0'))
 
 
+def importes_faltantes(pedidos):
+    return sum(1 for pedido in pedidos if pedido.subtotal is None)
+
+
 def cuenta_de_la_mesa(mesa):
     if mesa is None or not mesa.ocupada:
         raise ValidationError('Elegí una mesa ocupada desde el salón para ver su cuenta.')

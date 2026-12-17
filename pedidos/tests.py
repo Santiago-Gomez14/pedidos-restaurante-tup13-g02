@@ -448,3 +448,20 @@ class CuentaDeLaMesaTest(DatosDePrueba):
     def test_pantalla_de_cuenta_con_mesa_libre(self):
         respuesta = self.client.get(reverse('pedidos:cuenta') + f'?mesa={self.mesa_sin_clientes.pk}')
         self.assertContains(respuesta, 'Elegí una mesa ocupada')
+
+
+class CuentaIncompletaTest(DatosDePrueba):
+
+    def test_pedido_sin_precio_marca_la_cuenta_incompleta(self):
+        pedido = crear_pedidos(self.mesa, {self.ravioles.pk: 1})[0]
+        Pedido.objects.filter(pk=pedido.pk).update(precio_unitario=None)
+        respuesta = self.client.get(reverse('pedidos:cuenta') + f'?mesa={self.mesa.pk}')
+        self.assertContains(respuesta, 'Cuenta incompleta')
+        self.assertContains(respuesta, 'Total parcial $ 0')
+        self.assertNotContains(respuesta, '>Total $')
+
+    def test_cuenta_completa_no_muestra_el_aviso(self):
+        crear_pedidos(self.mesa, {self.ravioles.pk: 1})
+        respuesta = self.client.get(reverse('pedidos:cuenta') + f'?mesa={self.mesa.pk}')
+        self.assertNotContains(respuesta, 'Cuenta incompleta')
+        self.assertContains(respuesta, 'Total $ 5.000')

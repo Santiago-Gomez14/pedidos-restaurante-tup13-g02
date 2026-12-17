@@ -21,6 +21,12 @@
         </div>
     {% endif %}
 
+    {% if sin_importe %}
+        <div class="alert alert-danger">
+            <strong>Cuenta incompleta:</strong> falta el importe de {{ sin_importe }} pedido{{ sin_importe|pluralize }} (marcado{{ sin_importe|pluralize }} con —). Consultá el precio antes de cobrar.
+        </div>
+    {% endif %}
+
     {% if pedidos %}
         <div class="card mb-4">
             <div class="card-body">
@@ -52,7 +58,12 @@
             </div>
         </div>
 
-        <p class="display-6 fw-bold mb-4">Total $ {{ total|floatformat:"-2g" }}</p>
+        {% if sin_importe %}
+            <p class="display-6 fw-bold mb-1">Total parcial $ {{ total|floatformat:"-2g" }}</p>
+            <p class="text-danger mb-4">No incluye {{ sin_importe }} pedido{{ sin_importe|pluralize }} sin importe.</p>
+        {% else %}
+            <p class="display-6 fw-bold mb-4">Total $ {{ total|floatformat:"-2g" }}</p>
+        {% endif %}
     {% else %}
         <p class="text-secondary">Esta mesa todavía no pidió nada.</p>
     {% endif %}
