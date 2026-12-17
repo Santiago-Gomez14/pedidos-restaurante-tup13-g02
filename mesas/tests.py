@@ -682,7 +682,10 @@ def _rutas_sin_pedidos():
 
 class RutasConPedidos:
     urlpatterns = _rutas_sin_pedidos() + [path('pedidos/', include(
-        ([path('nuevo/', _pantalla_de_pedido_de_prueba, name='crear')], 'pedidos')
+        ([
+            path('nuevo/', _pantalla_de_pedido_de_prueba, name='crear'),
+            path('cuenta/', _pantalla_de_pedido_de_prueba, name='cuenta'),
+        ], 'pedidos')
     ))]
 
 
@@ -942,3 +945,43 @@ class BarraDeFlechasTest(TestCase):
         )
         self.assertContains(respuesta, 'plano-barra-aviso--error', count=1)
         self.assertContains(respuesta, 'no puede ir ahí', count=1)
+
+
+class VerCuentaDesdeMesasTest(TestCase):
+    """Botón «Ver cuenta» al lado de «Tomar pedido», solo para mesas ocupadas."""
+
+    def setUp(self):
+        self.libre = Mesa.objects.create(numero=1, capacidad=4)
+        self.ocupada = Mesa.objects.create(numero=2, capacidad=4)
+        ubicar_clientes(self.ocupada, 3)
+        self.cerrada = Mesa.objects.create(numero=3, capacidad=4, abierta=False)
+
+    @CON_PEDIDOS
+    def test_mesa_ocupada_ofrece_ver_cuenta_en_el_detalle_y_en_el_plano(self):
+        enlace = f'href="/pedidos/cuenta/?mesa={self.ocupada.pk}"'
+        detalle = self.client.get(reverse('mesas:detalle', args=[self.ocupada.pk]))
+        self.assertContains(detalle, enlace)
+        self.assertContains(detalle, 'Ver cuenta')
+        plano = self.client.get(reverse('mesas:plano') + f'?mesa={self.ocupada.pk}')
+        self.assertContains(plano, enlace)
+
+    @CON_PEDIDOS
+    def test_mesa_libre_o_cerrada_no_ofrece_ver_cuenta(self):
+        for mesa in (self.libre, self.cerrada):
+            self.assertNotContains(self.client.get(reverse('mesas:detalle', args=[mesa.pk])), 'Ver cuenta')
+            self.assertNotContains(self.client.get(reverse('mesas:plano') + f'?mesa={mesa.pk}'), 'Ver cuenta')
+
+    @SIN_PEDIDOS
+    def test_sin_la_cuenta_de_pedidos_las_pantallas_cargan_igual(self):
+        detalle = self.client.get(reverse('mesas:detalle', args=[self.ocupada.pk]))
+        self.assertEqual(detalle.status_code, 200)
+        self.assertNotContains(detalle, 'Ver cuenta')
+        plano = self.client.get(reverse('mesas:plano') + f'?mesa={self.ocupada.pk}')
+        self.assertEqual(plano.status_code, 200)
+        self.assertNotContains(plano, 'Ver cuenta')
+
+    def test_con_las_rutas_reales_el_boton_lleva_a_la_cuenta(self):
+        respuesta = self.client.get(reverse('mesas:detalle', args=[self.ocupada.pk]))
+        self.assertContains(respuesta, f'href="{reverse("pedidos:cuenta")}?mesa={self.ocupada.pk}"')
+        cuenta = self.client.get(reverse('pedidos:cuenta') + f'?mesa={self.ocupada.pk}')
+        self.assertEqual(cuenta.status_code, 200)

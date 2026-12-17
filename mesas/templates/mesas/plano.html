@@ -128,8 +128,15 @@
                         </div>
                         <div class="alert alert-secondary mb-0">Ocupada con {{ mesa_elegida.personas }} personas{% if mesa_elegida.ocupada_desde %} desde las {{ mesa_elegida.ocupada_desde|time:"H:i" }}{% endif %}.</div>
                         <div class="d-flex flex-column gap-2 mt-auto">
-                            {% if url_tomar_pedido %}
-                                <a class="btn btn-primary btn-lg" href="{{ url_tomar_pedido }}">Tomar pedido &rarr;</a>
+                            {% if url_tomar_pedido or url_ver_cuenta %}
+                                <div class="d-flex flex-wrap gap-2">
+                                    {% if url_tomar_pedido %}
+                                        <a class="btn btn-primary btn-lg flex-grow-1" href="{{ url_tomar_pedido }}">Tomar pedido &rarr;</a>
+                                    {% endif %}
+                                    {% if url_ver_cuenta %}
+                                        <a class="btn btn-outline-primary btn-lg flex-grow-1" href="{{ url_ver_cuenta }}">Ver cuenta</a>
+                                    {% endif %}
+                                </div>
                             {% endif %}
                             <form method="post" action="{% url 'mesas:liberar' mesa_elegida.pk %}">
                                 {% csrf_token %}

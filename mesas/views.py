@@ -31,6 +31,7 @@ def detalle(request, pk):
     return render(request, 'mesas/detalle.html', {
         'mesa': mesa,
         'url_tomar_pedido': _url_tomar_pedido(mesa) if mesa.estado == 'ocupada' else None,
+        'url_ver_cuenta': _url_ver_cuenta(mesa) if mesa.estado == 'ocupada' else None,
     })
 
 
@@ -99,6 +100,14 @@ def _url_tomar_pedido(mesa):
     """Link a la pantalla de Pedidos para esta mesa, si Pedidos ya la tiene."""
     try:
         return reverse('pedidos:crear') + f'?mesa={mesa.pk}'
+    except NoReverseMatch:
+        return None
+
+
+def _url_ver_cuenta(mesa):
+    """Link a la cuenta de la mesa (app Pedidos), si Pedidos ya la tiene."""
+    try:
+        return reverse('pedidos:cuenta') + f'?mesa={mesa.pk}'
     except NoReverseMatch:
         return None
 
@@ -184,6 +193,7 @@ def plano(request):
         contexto['form'] = UbicarForm()
     if mesa and contexto['estado_elegida'] == 'ocupada':
         contexto['url_tomar_pedido'] = _url_tomar_pedido(mesa)
+        contexto['url_ver_cuenta'] = _url_ver_cuenta(mesa)
     return render(request, 'mesas/plano.html', contexto)
 
 
