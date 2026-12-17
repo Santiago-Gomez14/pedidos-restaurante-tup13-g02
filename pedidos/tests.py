@@ -1,6 +1,8 @@
 from decimal import Decimal
+from io import StringIO
 
 from django.core.exceptions import ValidationError
+from django.core.management import call_command
 from django.test import TestCase
 from django.urls import reverse
 
@@ -291,6 +293,29 @@ class CartaPersonalizadaTest(TestCase):
         self.assertIn('papas rústicas', guardado.indicaciones)
         self.assertIn('Con queso', guardado.indicaciones)
         self.assertEqual(guardado.precio_unitario, Decimal('8500.00'))
+
+    def test_pide_vino_por_copa_y_por_botella_como_presentaciones_distintas(self):
+        call_command('cargar_demo', stdout=StringIO())
+        copa = Plato.objects.get(codigo_carta='santa-julia-malbec-150')
+        botella = Plato.objects.get(codigo_carta='santa-julia-malbec-750')
+        carta = self.client.get(self.url)
+        self.assertContains(carta, '<h2 class="h5">Bebidas</h2>', html=True)
+        self.assertContains(carta, copa.nombre)
+        self.assertContains(carta, botella.nombre)
+
+        pedido = self.enviar(carta, f'habitual:{copa.pk}')
+        pedido = self.enviar(pedido, f'habitual:{botella.pk}')
+        resumen = self.enviar(pedido, 'revisar')
+        self.assertEqual(resumen.context['total'], Decimal('22000.00'))
+        self.assertRedirects(self.enviar(resumen, 'confirmar'), reverse('mesas:plano'))
+
+        cocina = self.client.get(reverse('pedidos:lista'))
+        self.assertContains(cocina, copa.nombre)
+        self.assertContains(cocina, botella.nombre)
+        self.assertEqual(
+            dict(Pedido.objects.values_list('plato_id', 'precio_unitario')),
+            {copa.pk: Decimal('5500.00'), botella.pk: Decimal('16500.00')},
+        )
 
     def test_quitar_un_ingrediente_sin_marcar_alergia_solo_cambia_la_preparacion(self):
         carta = self.client.get(self.url)

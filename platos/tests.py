@@ -299,6 +299,9 @@ class CargarDemoTests(TestCase):
         )
         panqueques = Plato.objects.get(codigo_carta='panqueques')
         self.assertEqual(panqueques.precio + panqueques.opciones.get(nombre='Dulce de leche').recargo, Decimal('10500.00'))
+        bebidas = Plato.objects.filter(categoria='bebidas', activo=True)
+        self.assertEqual(bebidas.count(), 13)
+        self.assertEqual(bebidas.get(codigo_carta='cafayate-torrontes-750').precio, Decimal('15000.00'))
 
     def test_segunda_carga_respeta_ediciones_y_platos_manuales(self):
         manual = Plato.objects.create(nombre='Flan casero', categoria='postres', precio=Decimal('2500.00'))
@@ -313,18 +316,23 @@ class CargarDemoTests(TestCase):
         opcion = florencia.opciones.get(nombre='aceitunas negras')
         opcion.activa = False
         opcion.save()
+        bebida = Plato.objects.get(codigo_carta='coca-cola-original-354')
+        bebida.precio = Decimal('4700.00')
+        bebida.save(update_fields=['precio'])
 
         call_command('cargar_demo', stdout=StringIO())
 
         florencia.refresh_from_db()
         opcion.refresh_from_db()
         manual.refresh_from_db()
+        bebida.refresh_from_db()
         self.assertEqual(Plato.objects.count(), cantidad)
         self.assertEqual(OpcionPlato.objects.count(), cantidad_opciones)
         self.assertEqual(florencia.nombre, 'Florencia de la casa')
         self.assertEqual(florencia.precio, Decimal('7400.00'))
         self.assertTrue(florencia.activo)
         self.assertFalse(opcion.activa)
+        self.assertEqual(bebida.precio, Decimal('4700.00'))
         self.assertEqual(manual.precio, Decimal('2500.00'))
         self.assertIsNone(manual.codigo_carta)
 
