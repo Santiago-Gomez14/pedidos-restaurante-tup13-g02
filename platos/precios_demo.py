@@ -106,6 +106,19 @@ PRECIOS = {
     'helado-don-pedro': 8_500,
     'porcion-torta': 8_500,
     'panqueques': 8_500,
+    'agua-eco-sin-gas-500': 4_000,
+    'agua-eco-con-gas-500': 4_000,
+    'coca-cola-original-354': 4_500,
+    'coca-cola-sin-azucar-354': 4_500,
+    'sprite-354': 4_500,
+    'manaos-cola-600': 3_500,
+    'levite-pomelo-500': 4_500,
+    'limonada-400': 5_500,
+    'soda-sifon-1000': 4_500,
+    'quilmes-clasica-473': 6_000,
+    'santa-julia-malbec-150': 5_500,
+    'santa-julia-malbec-750': 16_500,
+    'cafayate-torrontes-750': 15_000,
 }
 
 RECARGOS_SANDWICH = {'Con queso': 1_500, 'Con jamón y queso': 3_000, 'Completo': 5_500}
