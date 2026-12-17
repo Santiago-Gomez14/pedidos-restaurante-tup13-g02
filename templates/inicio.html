@@ -8,20 +8,13 @@
 {% url 'platos:lista' as url_platos %}
 {% url 'pedidos:lista' as url_pedidos %}
 
-<h1 class="panel-titulo fw-bold mb-2">Panel del restaurante</h1>
+<h1 class="panel-titulo fw-bold mb-2">Buen Servicio!</h1>
 <p class="text-secondary mb-4">Gestioná mesas, platos y pedidos desde un solo lugar.</p>
 
 <section class="panel-portada rounded-4 p-4 p-lg-5 mb-4" aria-labelledby="titulo-portada">
     <div>
         <h2 id="titulo-portada" class="panel-portada-titulo fw-bold mb-3">Del salón a la cocina.</h2>
         <p class="panel-portada-descripcion mb-0">Registrá lo que pide cada mesa y seguí la preparación hasta la entrega.</p>
-
-        {% if url_pedidos or url_mesas %}
-            <div class="d-flex flex-wrap gap-2 mt-4">
-                {% if url_pedidos %}<a class="btn btn-light fw-semibold" href="{{ url_pedidos }}">Ver pedidos</a>{% endif %}
-                {% if url_mesas %}<a class="btn btn-outline-light fw-semibold" href="{{ url_mesas }}">Ir a mesas</a>{% endif %}
-            </div>
-        {% endif %}
     </div>
 
     <div class="panel-portada-logo d-none d-md-flex" aria-hidden="true">
