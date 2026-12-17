@@ -1,5 +1,6 @@
 from decimal import Decimal
 from io import StringIO
+from unittest import skipUnless
 
 from django.core.exceptions import ValidationError
 from django.core.management import call_command
@@ -9,9 +10,13 @@ from django.urls import reverse
 from mesas.models import Mesa
 from mesas.servicios import eliminar_mesa, liberar_mesa, ubicar_clientes
 from platos.models import OpcionPlato, Plato
+import platos.servicios as _servicios_platos
 
 from .models import Pedido
 from .servicios import avanzar_estado, crear_pedidos, cuenta_de_la_mesa
+
+
+PLATOS_MUESTRA_PAUSADOS = hasattr(_servicios_platos, 'menu_para_mozo')
 
 
 class DatosDePrueba(TestCase):
@@ -115,7 +120,13 @@ class PedidoVistaTest(DatosDePrueba):
         self.assertEqual(respuesta.status_code, 200)
         self.assertContains(respuesta, 'Pedido · Mesa 1')
         self.assertContains(respuesta, 'Ravioles')
-        self.assertNotContains(respuesta, 'Locro')
+        # Locro está pausado: aparece en gris (si Platos ya lo ofrece), sin botón para agregarlo.
+        if PLATOS_MUESTRA_PAUSADOS:
+            self.assertContains(respuesta, 'Locro')
+        else:
+            self.assertNotContains(respuesta, 'Locro')
+        self.assertNotContains(respuesta, f'value="habitual:{self.no_disponible.pk}"')
+        self.assertNotContains(respuesta, f'value="personalizar:{self.no_disponible.pk}"')
 
     def test_crear_con_mesa_sin_clientes_avisa(self):
         respuesta = self.client.get(reverse('pedidos:crear') + f'?mesa={self.mesa_sin_clientes.pk}')
@@ -485,3 +496,89 @@ class EnlaceCuentaDesdeCocinaTest(DatosDePrueba):
         crear_pedidos(self.mesa, {self.ravioles.pk: 1})
         respuesta = self.client.get(reverse('pedidos:lista'))
         self.assertContains(respuesta, 'Ver cuenta actual')
+
+
+
+@skipUnless(PLATOS_MUESTRA_PAUSADOS, 'Falta el cambio de Platos (menu_para_mozo).')
+class CartaConPlatosPausadosTest(DatosDePrueba):
+    """El mozo ve los platos pausados en gris, sin botón para agregarlos."""
+
+    def setUp(self):
+        super().setUp()
+        Plato.objects.filter(pk=self.flan.pk).update(activo=False)
+        self.url = reverse('pedidos:crear') + f'?mesa={self.mesa.pk}'
+
+    def test_el_pausado_aparece_sin_botones_y_con_aviso(self):
+        carta = self.client.get(self.url)
+        self.assertContains(carta, 'No disponible')
+        self.assertContains(carta, 'Hoy no hay:')
+        self.assertContains(carta, self.flan.nombre)
+        self.assertNotContains(carta, f'value="habitual:{self.flan.pk}"')
+        self.assertNotContains(carta, f'value="personalizar:{self.flan.pk}"')
+        self.assertContains(carta, f'value="personalizar:{self.ravioles.pk}"')
+
+    def test_aunque_lo_fuercen_no_se_agrega(self):
+        carta = self.client.get(self.url)
+        token = carta.context['token']
+        respuesta = self.client.post(self.url, {'borrador': token, 'accion': f'habitual:{self.flan.pk}'})
+        self.assertContains(respuesta, 'El plato ya no está disponible.')
+        self.assertEqual(respuesta.context['resumen'], [])
+
+
+class CocinaPorMesaTest(DatosDePrueba):
+    """La cocina muestra una tarjeta por mesa, con los platos agrupados por estado."""
+
+    def test_los_platos_de_una_mesa_van_en_una_tarjeta(self):
+        crear_pedidos(self.mesa, {self.ravioles.pk: 1, self.flan.pk: 2})
+        cocina = self.client.get(reverse('pedidos:lista'))
+        self.assertEqual(len(cocina.context['tarjetas']), 1)
+        tarjeta = cocina.context['tarjetas'][0]
+        self.assertEqual(tarjeta['mesa'], self.mesa)
+        self.assertEqual(len(tarjeta['grupos']), 1)
+        self.assertContains(cocina, 'Pasar a preparación')
+
+    def test_un_boton_avanza_todo_el_grupo(self):
+        pedidos = crear_pedidos(self.mesa, {self.ravioles.pk: 1, self.flan.pk: 2})
+        respuesta = self.client.post(reverse('pedidos:avanzar_grupo'), {
+            'desde': 'pendiente', 'pedidos': [p.pk for p in pedidos],
+        })
+        self.assertRedirects(respuesta, reverse('pedidos:lista'))
+        self.assertEqual(set(Pedido.objects.values_list('estado', flat=True)), {'en_preparacion'})
+
+    def test_doble_toque_no_saltea_estados(self):
+        pedidos = crear_pedidos(self.mesa, {self.ravioles.pk: 1})
+        datos = {'desde': 'pendiente', 'pedidos': [pedidos[0].pk]}
+        self.client.post(reverse('pedidos:avanzar_grupo'), datos)
+        self.client.post(reverse('pedidos:avanzar_grupo'), datos)
+        pedidos[0].refresh_from_db()
+        self.assertEqual(pedidos[0].estado, 'en_preparacion')
+
+    def test_estados_distintos_se_separan_con_lo_listo_primero(self):
+        primero, segundo = crear_pedidos(self.mesa, {self.ravioles.pk: 1, self.flan.pk: 1})
+        avanzar_estado(primero)
+        avanzar_estado(primero)
+        cocina = self.client.get(reverse('pedidos:lista'))
+        grupos = cocina.context['tarjetas'][0]['grupos']
+        self.assertEqual([g['estado'] for g in grupos], ['listo', 'pendiente'])
+        self.assertContains(cocina, 'Entregar')
+
+    def test_las_pestanas_cuentan_mesas(self):
+        crear_pedidos(self.mesa, {self.ravioles.pk: 1, self.flan.pk: 1})
+        cocina = self.client.get(reverse('pedidos:lista'))
+        self.assertEqual(cocina.context['en_curso'], 1)
+        self.assertIn(('pendiente', 'Pendiente', 1), cocina.context['estados'])
+
+    def test_solo_post(self):
+        self.assertEqual(self.client.get(reverse('pedidos:avanzar_grupo')).status_code, 405)
+
+    def test_el_mensaje_dice_a_que_estado_pasaron(self):
+        uno = crear_pedidos(self.mesa, {self.ravioles.pk: 1})
+        respuesta = self.client.post(reverse('pedidos:avanzar_grupo'), {
+            'desde': 'pendiente', 'pedidos': [uno[0].pk],
+        }, follow=True)
+        self.assertContains(respuesta, '1 plato pasó a &quot;En preparación&quot;')
+        dos = crear_pedidos(self.mesa, {self.ravioles.pk: 1, self.flan.pk: 1})
+        respuesta = self.client.post(reverse('pedidos:avanzar_grupo'), {
+            'desde': 'pendiente', 'pedidos': [p.pk for p in dos],
+        }, follow=True)
+        self.assertContains(respuesta, '2 platos pasaron a &quot;En preparación&quot;')

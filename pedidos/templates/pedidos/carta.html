@@ -115,6 +115,11 @@
         {% endif %}
 
         {% if not form and not revisando %}
+            {% if no_disponibles %}
+                <p class="alert alert-danger py-2" role="status">
+                    <strong>Hoy no hay:</strong> {{ no_disponibles|slice:":5"|join:", " }}{% if no_disponibles|length > 5 %} y {{ no_disponibles|length|add:"-5" }} más{% endif %}. Avisale al cliente antes de tomar el pedido.
+                </p>
+            {% endif %}
             <nav class="d-flex flex-wrap gap-2 mb-3" aria-label="Categorías de la carta">
                 {% for categoria, platos in categorias %}
                     <a class="btn btn-sm btn-outline-primary" href="#{{ categoria|slugify }}">{{ categoria }}</a>
@@ -125,6 +130,15 @@
                     <h2 class="h5">{{ categoria }}</h2>
                     <ul class="list-group">
                         {% for entrada in platos %}
+                            {% if not entrada.disponible %}
+                            <li class="list-group-item bg-body-tertiary text-secondary">
+                                <div class="d-flex justify-content-between align-items-baseline gap-3">
+                                    <span><strong>{{ entrada.plato.nombre }}</strong> <span class="badge text-bg-danger ms-1">No disponible</span></span>
+                                    {% if entrada.plato.precio is not None %}<span class="text-nowrap text-decoration-line-through">$ {{ entrada.plato.precio|floatformat:"-2g" }}</span>{% endif %}
+                                </div>
+                                <p class="small mb-0 mt-1">Está pausado en Platos: no se puede agregar al pedido.</p>
+                            </li>
+                            {% else %}
                             <li class="list-group-item">
                                 <div class="d-flex justify-content-between align-items-baseline gap-3">
                                     <strong>{{ entrada.plato.nombre }}</strong>
@@ -141,6 +155,7 @@
                                     <button class="btn btn-sm btn-outline-primary" name="accion" value="personalizar:{{ entrada.plato.pk }}">Personalizar</button>
                                 </div>
                             </li>
+                            {% endif %}
                         {% endfor %}
                     </ul>
                 </section>

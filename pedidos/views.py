@@ -26,9 +26,18 @@ def lista(request):
     else:
         pedidos = pedidos.exclude(estado=Pedido.Estado.ENTREGADO)
 
+    en_curso = Pedido.objects.exclude(estado=Pedido.Estado.ENTREGADO).values_list('estado', 'mesa_id')
+    mesas_por_estado = {}
+    for estado, mesa_id in en_curso:
+        mesas_por_estado.setdefault(estado, set()).add(mesa_id)
     return render(request, 'pedidos/lista.html', {
         'pedidos': pedidos,
-        'estados': Pedido.Estado.choices,
+        'tarjetas': servicios.comandas_por_mesa(pedidos),
+        'estados': [
+            (valor, etiqueta, len(mesas_por_estado.get(valor, ())))
+            for valor, etiqueta in Pedido.Estado.choices
+        ],
+        'en_curso': len({mesa_id for _, mesa_id in en_curso}),
         'estado_elegido': estado_elegido,
     })
 
@@ -84,14 +93,28 @@ def crear(request):
             pedido['revision'] = borrador.revisar(resumen)
     contexto['token'] = borrador.firmar(pedido)
     if not contexto.get('form') and not contexto.get('revisando'):
+        menu, contexto['no_disponibles'] = _menu_del_mozo()
         contexto['categorias'] = [
             (categoria, [
-                {'plato': plato, 'habitual': borrador.datos_habituales(plato.variantes_carta)}
+                {
+                    'plato': plato,
+                    'habitual': borrador.datos_habituales(plato.variantes_carta),
+                    'disponible': plato.activo,
+                }
                 for plato in platos
             ])
-            for categoria, platos in menu_disponible()
+            for categoria, platos in menu
         ]
     return render(request, 'pedidos/carta.html', contexto)
+
+
+def _menu_del_mozo():
+    """La carta con los platos pausados incluidos (en gris), si Platos ya la ofrece."""
+    try:
+        from platos.servicios import menu_para_mozo, platos_no_disponibles
+    except ImportError:
+        return menu_disponible(), []
+    return menu_para_mozo(), platos_no_disponibles()
 
 
 def _procesar_carta(datos, pedido, contexto):
@@ -143,6 +166,30 @@ def _procesar_carta(datos, pedido, contexto):
 
     contexto['form'] = form
     contexto['accion_guardar'] = f'actualizar:{objetivo}' if linea else f'agregar:{plato.pk}'
+
+
+@require_http_methods(['POST'])
+def avanzar_grupo(request):
+    """Avanza juntos los platos de una mesa que están en el mismo estado (un botón por grupo)."""
+    desde = request.POST.get('desde', '')
+    ids = [valor for valor in request.POST.getlist('pedidos') if valor.isascii() and valor.isdecimal()]
+    pedidos = Pedido.objects.filter(pk__in=ids, estado=desde).select_related('plato')
+    avanzados = []
+    for pedido in pedidos:
+        try:
+            servicios.avanzar_estado(pedido, desde=desde)
+        except ValidationError:
+            continue
+        avanzados.append(pedido)
+    if avanzados:
+        estado = avanzados[0].get_estado_display()
+        if len(avanzados) == 1:
+            messages.success(request, f'1 plato pasó a "{estado}".')
+        else:
+            messages.success(request, f'{len(avanzados)} platos pasaron a "{estado}".')
+    else:
+        messages.error(request, 'Esos platos ya habían cambiado de estado: no se volvieron a avanzar.')
+    return redirect('pedidos:lista')
 
 
 def avanzar(request, pk):
