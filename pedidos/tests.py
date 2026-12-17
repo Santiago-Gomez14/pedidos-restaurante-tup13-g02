@@ -9,7 +9,7 @@ from mesas.servicios import eliminar_mesa, liberar_mesa, ubicar_clientes
 from platos.models import OpcionPlato, Plato
 
 from .models import Pedido
-from .servicios import avanzar_estado, crear_pedidos
+from .servicios import avanzar_estado, crear_pedidos, cuenta_de_la_mesa
 
 
 class DatosDePrueba(TestCase):
@@ -381,3 +381,45 @@ class CartaPersonalizadaTest(TestCase):
         self.enviar(resumen, 'confirmar')
         self.assertRedirects(self.enviar(resumen, 'confirmar'), reverse('mesas:plano'))
         self.assertEqual(Pedido.objects.count(), 2)
+
+
+class CuentaDeLaMesaTest(DatosDePrueba):
+
+    def test_suma_los_pedidos_del_grupo(self):
+        crear_pedidos(self.mesa, {self.ravioles.pk: 2, self.flan.pk: 1})
+        pedidos, total, sin_entregar = cuenta_de_la_mesa(self.mesa)
+        self.assertEqual(len(pedidos), 2)
+        self.assertEqual(total, Decimal('12500.00'))
+        self.assertEqual(sin_entregar, 2)
+
+    def test_no_mezcla_grupos_distintos(self):
+        crear_pedidos(self.mesa, {self.ravioles.pk: 1})
+        liberar_mesa(self.mesa)
+        ubicar_clientes(self.mesa, 3)
+        crear_pedidos(self.mesa, {self.flan.pk: 2})
+        pedidos, total, _ = cuenta_de_la_mesa(self.mesa)
+        self.assertEqual([pedido.plato for pedido in pedidos], [self.flan])
+        self.assertEqual(total, Decimal('5000.00'))
+
+    def test_mesa_libre_no_tiene_cuenta(self):
+        with self.assertRaises(ValidationError):
+            cuenta_de_la_mesa(self.mesa_sin_clientes)
+
+    def test_entregados_no_cuentan_como_pendientes(self):
+        pedido = crear_pedidos(self.mesa, {self.ravioles.pk: 1})[0]
+        for _ in range(3):
+            avanzar_estado(pedido)
+        _, _, sin_entregar = cuenta_de_la_mesa(self.mesa)
+        self.assertEqual(sin_entregar, 0)
+
+    def test_pantalla_de_cuenta(self):
+        crear_pedidos(self.mesa, {self.ravioles.pk: 2})
+        respuesta = self.client.get(reverse('pedidos:cuenta') + f'?mesa={self.mesa.pk}')
+        self.assertEqual(respuesta.status_code, 200)
+        self.assertContains(respuesta, 'Cuenta · Mesa 1')
+        self.assertContains(respuesta, 'Total $ 10.000')
+        self.assertContains(respuesta, 'todavía no se entregó')
+
+    def test_pantalla_de_cuenta_con_mesa_libre(self):
+        respuesta = self.client.get(reverse('pedidos:cuenta') + f'?mesa={self.mesa_sin_clientes.pk}')
+        self.assertContains(respuesta, 'Elegí una mesa ocupada')
