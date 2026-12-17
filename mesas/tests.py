@@ -84,10 +84,11 @@ class MesaServiciosTest(TestCase):
 
 class MesaVistasTest(TestCase):
 
-    def test_listado_muestra_las_mesas(self):
+    def test_mesas_abre_directo_el_salon(self):
         Mesa.objects.create(numero=4, capacidad=4)
         respuesta = self.client.get(reverse('mesas:lista'))
-        self.assertContains(respuesta, 'Mesa 4')
+        self.assertRedirects(respuesta, reverse('mesas:plano'))
+        self.assertContains(self.client.get(reverse('mesas:plano')), 'Mesa 4')
 
     def test_alta_valida_crea_la_mesa(self):
         respuesta = self.client.post(reverse('mesas:crear'), {
@@ -121,7 +122,7 @@ class MesaVistasTest(TestCase):
     def test_baja_elimina_la_mesa(self):
         mesa = Mesa.objects.create(numero=4, capacidad=4)
         respuesta = self.client.post(reverse('mesas:eliminar', args=[mesa.pk]))
-        self.assertRedirects(respuesta, reverse('mesas:lista'))
+        self.assertRedirects(respuesta, reverse('mesas:plano'))
         self.assertFalse(Mesa.objects.filter(pk=mesa.pk).exists())
 
     def test_detalle_muestra_los_datos_de_la_mesa(self):
@@ -582,7 +583,8 @@ class OcupadaDesdeTest(TestCase):
     def test_el_salon_muestra_desde_cuando(self):
         ubicar_clientes(self.mesa, 3)
         respuesta = self.client.get(reverse('mesas:plano') + f'?mesa={self.mesa.pk}')
-        self.assertContains(respuesta, 'Ocupada con 3 personas desde las')
+        self.assertContains(respuesta, '3 personas')
+        self.assertContains(respuesta, 'Apertura: ')
 
 
 class MigracionOcupadaDesdeTest(TransactionTestCase):
@@ -710,11 +712,11 @@ class EstadoOperativoTest(TestCase):
         self.assertEqual(Mesa.objects.get(pk=self.ocupada.pk).estado, 'ocupada')
         self.assertEqual(self.cerrada.estado, 'cerrada')
 
-    def test_listado_muestra_libre_ocupada_y_cerrada(self):
-        respuesta = self.client.get(reverse('mesas:lista'))
-        self.assertContains(respuesta, '>Libre<')
-        self.assertContains(respuesta, '>Ocupada<')
-        self.assertContains(respuesta, '>Cerrada<')
+    def test_salon_muestra_libre_ocupada_y_cerrada(self):
+        respuesta = self.client.get(reverse('mesas:plano'))
+        self.assertContains(respuesta, 'Libre (1)')
+        self.assertContains(respuesta, 'Ocupada (1)')
+        self.assertContains(respuesta, 'Cerrada (1)')
 
     def test_detalle_de_mesa_ocupada_muestra_las_personas(self):
         respuesta = self.client.get(reverse('mesas:detalle', args=[self.ocupada.pk]))
@@ -985,3 +987,158 @@ class VerCuentaDesdeMesasTest(TestCase):
         self.assertContains(respuesta, f'href="{reverse("pedidos:cuenta")}?mesa={self.ocupada.pk}"')
         cuenta = self.client.get(reverse('pedidos:cuenta') + f'?mesa={self.ocupada.pk}')
         self.assertEqual(cuenta.status_code, 200)
+
+
+class ResumenDeLaMesaTest(TestCase):
+    """El panel del salón resume la mesa ocupada: personas, apertura, pedido y total."""
+
+    def setUp(self):
+        from decimal import Decimal
+        from platos.models import Plato
+        from pedidos.models import Pedido
+        self.mesa = Mesa.objects.create(numero=4, capacidad=4)
+        ubicar_clientes(self.mesa, 3)
+        self.mesa.refresh_from_db()
+        categoria = Plato.CATEGORIAS[0][0]
+        bife = Plato.objects.create(nombre='Bife de chorizo', categoria=categoria, precio=Decimal('31000'))
+        agua = Plato.objects.create(nombre='Agua con gas', categoria=categoria, precio=Decimal('4000'))
+        Pedido.objects.create(mesa=self.mesa, plato=bife, cantidad=1, precio_unitario=Decimal('31000'))
+        Pedido.objects.create(mesa=self.mesa, plato=agua, cantidad=2, precio_unitario=Decimal('4000'))
+
+    def ver(self, mesa):
+        return self.client.get(reverse('mesas:plano') + f'?mesa={mesa.pk}')
+
+    def test_muestra_estado_personas_y_apertura(self):
+        respuesta = self.ver(self.mesa)
+        self.assertContains(respuesta, '>Ocupada</span>')
+        self.assertContains(respuesta, '3 personas')
+        self.assertContains(respuesta, 'Apertura: ')
+        self.assertContains(respuesta, ' min</span>')
+
+    def test_tiempo_en_horas_cuando_pasa_la_hora(self):
+        from datetime import timedelta
+        from django.utils import timezone
+        Mesa.objects.filter(pk=self.mesa.pk).update(ocupada_desde=timezone.now() - timedelta(minutes=65))
+        self.assertContains(self.ver(self.mesa), '1 h 05 min')
+
+    def test_muestra_lo_que_pidio_y_el_total(self):
+        respuesta = self.ver(self.mesa)
+        self.assertContains(respuesta, 'Resumen de pedido')
+        self.assertContains(respuesta, 'Bife de chorizo')
+        self.assertContains(respuesta, '2x')
+        self.assertContains(respuesta, '$ 39.000')
+
+    def test_mesa_ocupada_sin_pedidos(self):
+        otra = Mesa.objects.create(numero=5, capacidad=2)
+        ubicar_clientes(otra, 2)
+        self.assertContains(self.ver(otra), 'Todavía no pidieron nada.')
+
+    def test_pedidos_de_una_visita_anterior_no_aparecen(self):
+        from mesas.servicios import liberar_mesa
+        liberar_mesa(self.mesa)
+        ubicar_clientes(self.mesa, 2)
+        respuesta = self.ver(self.mesa)
+        self.assertNotContains(respuesta, 'Bife de chorizo')
+        self.assertContains(respuesta, 'Todavía no pidieron nada.')
+
+    def test_sin_la_app_pedidos_el_salon_se_ve_igual(self):
+        import sys
+        from unittest import mock
+        with mock.patch.dict(sys.modules, {'pedidos.servicios': None}):
+            respuesta = self.ver(self.mesa)
+        self.assertEqual(respuesta.status_code, 200)
+        self.assertNotContains(respuesta, 'Resumen de pedido')
+        self.assertContains(respuesta, '3 personas')
+
+    def test_mesa_libre_no_muestra_resumen(self):
+        libre = Mesa.objects.create(numero=6, capacidad=4)
+        self.assertNotContains(self.ver(libre), 'Resumen de pedido')
+
+
+class ResumenDeLaMesaCasosTest(TestCase):
+    """Casos límite del resumen: otro día, sillas extra, sin precio, nombres largos, muchas líneas."""
+
+    def setUp(self):
+        from decimal import Decimal
+        from platos.models import Plato
+        self.Decimal = Decimal
+        self.Plato = Plato
+        self.mesa = Mesa.objects.create(numero=8, capacidad=4)
+        ubicar_clientes(self.mesa, 5, 1)
+        self.mesa.refresh_from_db()
+        self.categoria = Plato.CATEGORIAS[0][0]
+
+    def pedir(self, nombre, cantidad=1, precio='1000'):
+        from pedidos.models import Pedido
+        plato = self.Plato.objects.create(nombre=nombre, categoria=self.categoria, precio=self.Decimal('1000'))
+        return Pedido.objects.create(
+            mesa=self.mesa, plato=plato, cantidad=cantidad,
+            precio_unitario=None if precio is None else self.Decimal(precio),
+        )
+
+    def ver(self):
+        return self.client.get(reverse('mesas:plano') + f'?mesa={self.mesa.pk}')
+
+    def test_sillas_extra_aparecen(self):
+        self.assertContains(self.ver(), '5 personas · cuadrada, 4 sillas + 1 extra')
+
+    def test_apertura_de_otro_dia_muestra_la_fecha(self):
+        from datetime import timedelta
+        from django.utils import timezone
+        hace_dos_dias = timezone.now() - timedelta(days=2)
+        Mesa.objects.filter(pk=self.mesa.pk).update(ocupada_desde=hace_dos_dias)
+        esperado = timezone.localtime(hace_dos_dias).strftime('%d/%m %H:%M')
+        respuesta = self.ver()
+        self.assertContains(respuesta, f'Apertura: {esperado}')
+        self.assertContains(respuesta, ' h ')
+
+    def test_apertura_de_hoy_muestra_solo_la_hora(self):
+        from django.utils import timezone
+        esperado = timezone.localtime(self.mesa.ocupada_desde).strftime('%H:%M')
+        self.assertContains(self.ver(), f'Apertura: {esperado}</span>')
+
+    def test_plato_sin_precio_avisa(self):
+        self.pedir('Locro', precio=None)
+        self.pedir('Flan', precio='2500')
+        respuesta = self.ver()
+        self.assertContains(respuesta, 'Sin precio')
+        self.assertContains(respuesta, 'Hay platos sin precio')
+        self.assertContains(respuesta, '$ 2.500')
+
+    def test_muchas_lineas_y_nombres_largos(self):
+        largo = 'Milanesa napolitana de pollo o ternera con papas fritas y ensalada mixta'
+        self.pedir(largo, cantidad=3, precio='23500')
+        for numero in range(12):
+            self.pedir(f'Bebida {numero}', precio='4000')
+        respuesta = self.ver()
+        self.assertContains(respuesta, largo)
+        self.assertContains(respuesta, '3x')
+        self.assertContains(respuesta, '$ 70.500')
+        self.assertContains(respuesta, '$ 118.500')  # 70.500 + 12 x 4.000
+
+    def test_liberada_y_vuelta_a_ocupar_empieza_de_cero(self):
+        from mesas.servicios import liberar_mesa
+        self.pedir('Flan', precio='2500')
+        liberar_mesa(self.mesa)
+        ubicar_clientes(self.mesa, 2)
+        respuesta = self.ver()
+        self.assertNotContains(respuesta, 'Flan')
+        self.assertContains(respuesta, 'Todavía no pidieron nada.')
+
+    def test_mesa_cerrada_y_libre_no_cambian(self):
+        cerrada = Mesa.objects.create(numero=9, capacidad=2, abierta=False)
+        libre = Mesa.objects.create(numero=10, capacidad=2)
+        r1 = self.client.get(reverse('mesas:plano') + f'?mesa={cerrada.pk}')
+        r2 = self.client.get(reverse('mesas:plano') + f'?mesa={libre.pk}')
+        self.assertContains(r1, 'Esta mesa está cerrada')
+        self.assertNotContains(r1, '>Ocupada</span>')
+        self.assertContains(r2, 'Ubicar clientes')
+        self.assertNotContains(r2, 'Resumen de pedido')
+
+    def test_mesa_inexistente_no_rompe(self):
+        respuesta = self.client.get(reverse('mesas:plano') + '?mesa=99999')
+        self.assertEqual(respuesta.status_code, 200)
+        self.assertNotContains(respuesta, 'Resumen de pedido')
+
+    def test_el_estilo_se_pide_con_version(self):
+        self.assertContains(self.ver(), 'mesas/plano.css?v=2')

@@ -2,6 +2,7 @@ from django.contrib import messages
 from django.core.exceptions import ValidationError
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import NoReverseMatch, reverse
+from django.utils import timezone
 
 from mesas.forms import DatosMesaForm, ElementoForm, MesaForm, UbicarForm
 from mesas.models import PLANO_ALTO, PLANO_ANCHO, ElementoPlano, Mesa
@@ -22,8 +23,8 @@ from mesas.servicios import (
 
 
 def lista(request):
-    mesas = Mesa.objects.all()
-    return render(request, 'mesas/lista.html', {'mesas': mesas})
+    # «Mesas» abre directo el salón: el plano ya muestra todas las mesas y su estado.
+    return redirect('mesas:plano')
 
 
 def detalle(request, pk):
@@ -91,7 +92,7 @@ def eliminar(request, pk):
             _avisar(request, f'{mesa} quitada del plano.')
             return _volver_al_armado()
         messages.success(request, f'{mesa} eliminada.')
-        return redirect('mesas:lista')
+        return redirect('mesas:plano')
     return render(request, 'mesas/confirmar_baja.html', {'mesa': mesa, 'desde_armar': desde_armar})
 
 # --- Plano del salón ---------------------------------------------------------
@@ -194,7 +195,54 @@ def plano(request):
     if mesa and contexto['estado_elegida'] == 'ocupada':
         contexto['url_tomar_pedido'] = _url_tomar_pedido(mesa)
         contexto['url_ver_cuenta'] = _url_ver_cuenta(mesa)
+        contexto['tiempo_ocupada'] = _tiempo_desde(mesa.ocupada_desde)
+        contexto['apertura'] = _apertura(mesa.ocupada_desde)
+        contexto['resumen_pedido'] = _resumen_pedido(mesa)
     return render(request, 'mesas/plano.html', contexto)
+
+
+def _apertura(momento):
+    """«16:39» si se sentaron hoy; «16/12 23:50» si fue otro día."""
+    if momento is None:
+        return None
+    local = timezone.localtime(momento)
+    if local.date() == timezone.localdate():
+        return local.strftime('%H:%M')
+    return local.strftime('%d/%m %H:%M')
+
+
+def _tiempo_desde(momento):
+    """«24 min» o «1 h 05 min»: cuánto hace que se sentaron."""
+    if momento is None:
+        return None
+    minutos = max(0, int((timezone.now() - momento).total_seconds() // 60))
+    if minutos < 60:
+        return f'{minutos} min'
+    return f'{minutos // 60} h {minutos % 60:02d} min'
+
+
+def _resumen_pedido(mesa):
+    """Lo que pidió la mesa en esta visita, para el resumen del costado.
+
+    Usa la cuenta de la app Pedidos. Si Pedidos no está, el salón se ve igual,
+    sin el resumen (mismo criterio que _url_tomar_pedido con NoReverseMatch).
+    """
+    try:
+        from pedidos.servicios import cuenta_de_la_mesa
+    except ImportError:
+        return None
+    try:
+        pedidos, total, _sin_entregar = cuenta_de_la_mesa(mesa)
+    except ValidationError:
+        return None
+    return {
+        'lineas': [
+            {'cantidad': p.cantidad, 'nombre': p.plato.nombre, 'subtotal': p.subtotal}
+            for p in pedidos
+        ],
+        'total': total,
+        'faltan_importes': any(p.subtotal is None for p in pedidos),
+    }
 
 
 def ubicar(request, pk):

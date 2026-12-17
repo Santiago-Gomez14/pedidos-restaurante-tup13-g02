@@ -37,6 +37,6 @@
     <a class="btn btn-primary" href="{% url 'mesas:editar' mesa.pk %}">Editar</a>
     <a class="btn btn-outline-danger" href="{% url 'mesas:eliminar' mesa.pk %}">Dar de baja</a>
     <a class="btn btn-outline-primary" href="{% url 'mesas:plano' %}?mesa={{ mesa.pk }}">Ver en el salón</a>
-    <a class="btn btn-link" href="{% url 'mesas:lista' %}">Volver al listado</a>
+    <a class="btn btn-link" href="{% url 'mesas:plano' %}?mesa={{ mesa.pk }}">Volver al salón</a>
 </div>
 {% endblock %}
