@@ -19,6 +19,7 @@ class Plato(models.Model):
         ('sandwiches_frios', 'Sándwiches fríos'),
         ('sandwiches_calientes', 'Sándwiches calientes'),
         ('postres', 'Postres'),
+        ('bebidas', 'Bebidas'),
     ]
 
     nombre = models.CharField('Nombre', max_length=120, unique=True)
