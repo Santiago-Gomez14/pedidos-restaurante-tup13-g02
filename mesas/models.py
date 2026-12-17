@@ -17,6 +17,8 @@ class Mesa(models.Model):
         'cuadrada': (84, 84),
         'larga': (168, 76),
     }
+    # Sillas con las que aparece una mesa nueva agregada desde Armar salón.
+    SILLAS_INICIALES = {'redonda': 2, 'cuadrada': 4, 'larga': 6}
     MAX_SILLAS_EXTRA = 2
 
     numero = models.PositiveIntegerField(

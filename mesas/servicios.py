@@ -20,6 +20,12 @@ def _dentro_del_plano(valor, tamano, limite):
     return max(0, min(valor, limite - tamano))
 
 
+def proximo_numero():
+    """El número que le toca a una mesa nueva: uno más que el mayor."""
+    ultima = Mesa.objects.order_by('-numero').first()
+    return ultima.numero + 1 if ultima else 1
+
+
 def eliminar_mesa(mesa):
     if mesa.ocupada:
         raise ValidationError(

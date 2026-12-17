@@ -84,10 +84,11 @@ class MesaServiciosTest(TestCase):
 
 class MesaVistasTest(TestCase):
 
-    def test_listado_muestra_las_mesas(self):
+    def test_mesas_abre_directo_el_salon(self):
         Mesa.objects.create(numero=4, capacidad=4)
         respuesta = self.client.get(reverse('mesas:lista'))
-        self.assertContains(respuesta, 'Mesa 4')
+        self.assertRedirects(respuesta, reverse('mesas:plano'))
+        self.assertContains(self.client.get(reverse('mesas:plano')), 'Mesa 4')
 
     def test_alta_valida_crea_la_mesa(self):
         respuesta = self.client.post(reverse('mesas:crear'), {
@@ -121,7 +122,7 @@ class MesaVistasTest(TestCase):
     def test_baja_elimina_la_mesa(self):
         mesa = Mesa.objects.create(numero=4, capacidad=4)
         respuesta = self.client.post(reverse('mesas:eliminar', args=[mesa.pk]))
-        self.assertRedirects(respuesta, reverse('mesas:lista'))
+        self.assertRedirects(respuesta, reverse('mesas:plano'))
         self.assertFalse(Mesa.objects.filter(pk=mesa.pk).exists())
 
     def test_detalle_muestra_los_datos_de_la_mesa(self):
@@ -582,7 +583,8 @@ class OcupadaDesdeTest(TestCase):
     def test_el_salon_muestra_desde_cuando(self):
         ubicar_clientes(self.mesa, 3)
         respuesta = self.client.get(reverse('mesas:plano') + f'?mesa={self.mesa.pk}')
-        self.assertContains(respuesta, 'Ocupada con 3 personas desde las')
+        self.assertContains(respuesta, '3 personas')
+        self.assertContains(respuesta, 'Apertura: ')
 
 
 class MigracionOcupadaDesdeTest(TransactionTestCase):
@@ -682,7 +684,10 @@ def _rutas_sin_pedidos():
 
 class RutasConPedidos:
     urlpatterns = _rutas_sin_pedidos() + [path('pedidos/', include(
-        ([path('nuevo/', _pantalla_de_pedido_de_prueba, name='crear')], 'pedidos')
+        ([
+            path('nuevo/', _pantalla_de_pedido_de_prueba, name='crear'),
+            path('cuenta/', _pantalla_de_pedido_de_prueba, name='cuenta'),
+        ], 'pedidos')
     ))]
 
 
@@ -707,11 +712,11 @@ class EstadoOperativoTest(TestCase):
         self.assertEqual(Mesa.objects.get(pk=self.ocupada.pk).estado, 'ocupada')
         self.assertEqual(self.cerrada.estado, 'cerrada')
 
-    def test_listado_muestra_libre_ocupada_y_cerrada(self):
-        respuesta = self.client.get(reverse('mesas:lista'))
-        self.assertContains(respuesta, '>Libre<')
-        self.assertContains(respuesta, '>Ocupada<')
-        self.assertContains(respuesta, '>Cerrada<')
+    def test_salon_muestra_libre_ocupada_y_cerrada(self):
+        respuesta = self.client.get(reverse('mesas:plano'))
+        self.assertContains(respuesta, 'Libre (1)')
+        self.assertContains(respuesta, 'Ocupada (1)')
+        self.assertContains(respuesta, 'Cerrada (1)')
 
     def test_detalle_de_mesa_ocupada_muestra_las_personas(self):
         respuesta = self.client.get(reverse('mesas:detalle', args=[self.ocupada.pk]))
@@ -737,7 +742,7 @@ class TomarPedidoDesdeMesasTest(TestCase):
         respuesta = self.client.post(reverse('mesas:ubicar', args=[self.libre.pk]), {
             'personas': 3, 'sillas_extra': 0,
         })
-        self.assertRedirects(respuesta, reverse('mesas:plano') + f'?mesa={self.libre.pk}')
+        self.assertRedirects(respuesta, reverse('mesas:plano') + f'?mesa={self.libre.pk}#salon')
         self.libre.refresh_from_db()
         self.assertEqual(self.libre.estado, 'ocupada')
 
@@ -773,3 +778,367 @@ class TomarPedidoDesdeMesasTest(TestCase):
         self.assertContains(respuesta, 'Ubicar clientes')
         self.assertNotContains(respuesta, 'Ubicar y tomar pedido')
 
+
+
+class ArmadoSinSalirTest(TestCase):
+    """Armar salón: se agrega, mueve y edita todo sin salir de la pantalla."""
+
+    def setUp(self):
+        self.mesa = Mesa.objects.create(numero=1, capacidad=4)
+
+    def armar(self, **parametros):
+        consulta = '&'.join(f'{clave}={valor}' for clave, valor in parametros.items())
+        return self.client.get(reverse('mesas:armar') + (f'?{consulta}' if consulta else ''))
+
+    def test_mover_vuelve_a_la_flecha_para_repetir_con_enter(self):
+        respuesta = self.client.post(reverse('mesas:armar_mesa', args=[self.mesa.pk]), {'accion': 'abajo'})
+        self.assertEqual(respuesta['Location'], reverse('mesas:armar') + f'?mesa={self.mesa.pk}#mover-abajo')
+        pantalla = self.client.get(respuesta['Location'])
+        self.assertContains(pantalla, 'id="mover-abajo"', count=1)
+        self.assertNotContains(pantalla, 'role="status"')
+
+    def test_mover_contra_otra_mesa_avisa_en_el_panel_y_conserva_la_flecha(self):
+        Mesa.objects.create(numero=2, capacidad=4)
+        respuesta = self.client.post(reverse('mesas:armar_mesa', args=[self.mesa.pk]), {'accion': 'derecha'}, follow=True)
+        self.assertContains(respuesta, 'no puede ir ahí')
+        self.assertContains(respuesta, 'role="status"')
+        self.assertEqual(respuesta.redirect_chain[-1][0], reverse('mesas:armar') + f'?mesa={self.mesa.pk}#mover-derecha')
+
+    def test_el_aviso_se_muestra_una_sola_vez(self):
+        self.client.post(reverse('mesas:armar_mesa', args=[self.mesa.pk]), {'accion': 'forma-redonda'})
+        self.assertContains(self.armar(mesa=self.mesa.pk), 'ahora es redonda')
+        self.assertNotContains(self.armar(mesa=self.mesa.pk), 'ahora es redonda')
+
+    def test_las_otras_acciones_vuelven_directo_al_plano(self):
+        respuesta = self.client.post(reverse('mesas:armar_mesa', args=[self.mesa.pk]), {'accion': 'forma-larga'})
+        self.assertEqual(respuesta['Location'], reverse('mesas:armar') + f'?mesa={self.mesa.pk}#controles')
+        pantalla = self.armar()
+        self.assertContains(pantalla, 'id="salon"')
+        self.assertContains(pantalla, f'href="/mesas/salon/armar/?mesa={self.mesa.pk}#controles"')
+
+    def test_agregar_mesa_la_pone_en_el_plano_y_la_deja_elegida(self):
+        respuesta = self.client.post(reverse('mesas:nueva_en_plano'), {'forma': 'larga'})
+        nueva = Mesa.objects.get(numero=2)
+        self.assertEqual((nueva.forma, nueva.capacidad, nueva.abierta), ('larga', 6, True))
+        self.assertTrue(nueva.en_plano)
+        self.assertEqual(respuesta['Location'], reverse('mesas:armar') + f'?mesa={nueva.pk}#controles')
+        pantalla = self.client.get(respuesta['Location'])
+        self.assertContains(pantalla, 'Mesa 2 agregada')
+        self.assertContains(pantalla, 'Guardar número, sillas y estado')
+
+    def test_agregar_mesa_con_el_plano_lleno_no_la_crea(self):
+        for numero in range(2, 60):
+            mesa = Mesa.objects.create(numero=numero, capacidad=4)
+            if not mesa.en_plano:
+                mesa.delete()
+                break
+        cantidad = Mesa.objects.count()
+        respuesta = self.client.post(reverse('mesas:nueva_en_plano'), {'forma': 'cuadrada'}, follow=True)
+        self.assertEqual(Mesa.objects.count(), cantidad)
+        self.assertContains(respuesta, 'No hay lugar libre en el plano')
+
+    def test_agregar_mesa_con_forma_desconocida(self):
+        respuesta = self.client.post(reverse('mesas:nueva_en_plano'), {'forma': 'triangular'}, follow=True)
+        self.assertEqual(Mesa.objects.count(), 1)
+        self.assertContains(respuesta, 'Elegí la forma de la mesa.')
+
+    def test_guardar_datos_sin_salir_del_armado(self):
+        respuesta = self.client.post(reverse('mesas:armar_datos', args=[self.mesa.pk]), {
+            'numero': 7, 'capacidad': 6,
+        })
+        self.assertEqual(respuesta['Location'], reverse('mesas:armar') + f'?mesa={self.mesa.pk}#controles')
+        self.mesa.refresh_from_db()
+        self.assertEqual((self.mesa.numero, self.mesa.capacidad, self.mesa.abierta), (7, 6, False))
+        self.assertContains(self.client.get(respuesta['Location']), 'Mesa 7 guardada. Seguís en el armado.')
+
+    def test_guardar_datos_con_numero_repetido_muestra_el_error_en_el_armado(self):
+        Mesa.objects.create(numero=2, capacidad=4)
+        respuesta = self.client.post(reverse('mesas:armar_datos', args=[self.mesa.pk]), {
+            'numero': 2, 'capacidad': 4, 'abierta': 'on',
+        })
+        self.assertEqual(respuesta.status_code, 200)
+        self.assertContains(respuesta, 'Ya existe una mesa con ese número.')
+        self.assertContains(respuesta, '<h2 class="h4 fw-bold mb-1">Mesa 1</h2>', html=False)
+        self.mesa.refresh_from_db()
+        self.assertEqual(self.mesa.numero, 1)
+
+    def test_no_se_cierra_una_mesa_con_clientes_desde_el_armado(self):
+        ubicar_clientes(self.mesa, 3)
+        respuesta = self.client.post(reverse('mesas:armar_datos', args=[self.mesa.pk]), {
+            'numero': 1, 'capacidad': 4,
+        })
+        self.assertContains(respuesta, 'No se puede cerrar una mesa con clientes')
+        self.mesa.refresh_from_db()
+        self.assertTrue(self.mesa.abierta)
+
+    def test_quitar_mesa_desde_el_armado_vuelve_al_armado(self):
+        url = reverse('mesas:eliminar', args=[self.mesa.pk]) + '?desde=armar'
+        confirmar = self.client.get(url)
+        self.assertContains(confirmar, f'href="/mesas/salon/armar/?mesa={self.mesa.pk}#controles"')
+        respuesta = self.client.post(url)
+        self.assertEqual(respuesta['Location'], reverse('mesas:armar') + '#controles')
+        self.assertFalse(Mesa.objects.exists())
+        self.assertContains(self.armar(), 'Mesa 1 quitada del plano.')
+
+    def test_quitar_mesa_ocupada_desde_el_armado_avisa(self):
+        ubicar_clientes(self.mesa, 2)
+        url = reverse('mesas:eliminar', args=[self.mesa.pk]) + '?desde=armar'
+        respuesta = self.client.post(url, follow=True)
+        self.assertTrue(Mesa.objects.exists())
+        self.assertContains(respuesta, 'Primero liberala')
+
+    def test_mover_un_elemento_tambien_marca_la_flecha(self):
+        respuesta = self.client.post(reverse('mesas:nuevo_elemento'), {'tipo': 'columna'})
+        elemento = ElementoPlano.objects.get()
+        self.assertEqual(respuesta['Location'], reverse('mesas:armar') + f'?elemento={elemento.pk}#controles')
+        respuesta = self.client.post(reverse('mesas:armar_elemento', args=[elemento.pk]), {'accion': 'izquierda'})
+        self.assertEqual(respuesta['Location'], reverse('mesas:armar') + f'?elemento={elemento.pk}#mover-izquierda')
+
+    def test_el_boton_final_dice_terminar_armado(self):
+        pantalla = self.armar()
+        self.assertContains(pantalla, 'Terminar armado')
+        self.assertNotContains(pantalla, 'Listo, empezar el servicio')
+
+    def test_en_el_servicio_el_aviso_tambien_va_al_panel(self):
+        respuesta = self.client.post(reverse('mesas:ubicar', args=[self.mesa.pk]), {
+            'personas': 9, 'sillas_extra': 0,
+        })
+        self.assertEqual(respuesta['Location'], reverse('mesas:plano') + f'?mesa={self.mesa.pk}#salon')
+        pantalla = self.client.get(respuesta['Location'])
+        self.assertContains(pantalla, 'role="status">Faltan')
+
+
+class BarraDeFlechasTest(TestCase):
+    """En el armado, las flechas están en una barra fija arriba del plano."""
+
+    def setUp(self):
+        self.mesa = Mesa.objects.create(numero=1, capacidad=4)
+
+    def test_la_barra_esta_en_el_armado_aunque_no_haya_nada_elegido(self):
+        respuesta = self.client.get(reverse('mesas:armar'))
+        self.assertContains(respuesta, 'id="controles"', count=1)
+        self.assertContains(respuesta, 'Tocá una mesa o un elemento del plano para moverlo.')
+        self.assertNotContains(respuesta, 'id="mover-abajo"')
+
+    def test_con_una_mesa_elegida_la_barra_tiene_las_flechas(self):
+        respuesta = self.client.get(reverse('mesas:armar') + f'?mesa={self.mesa.pk}')
+        self.assertContains(respuesta, 'Mover Mesa 1')
+        for direccion in ('arriba', 'abajo', 'izquierda', 'derecha'):
+            self.assertContains(respuesta, f'id="mover-{direccion}"', count=1)
+
+    def test_en_el_servicio_no_hay_barra(self):
+        servicio = self.client.get(reverse('mesas:plano') + f'?mesa={self.mesa.pk}')
+        self.assertNotContains(servicio, 'id="controles"')
+        self.assertContains(servicio, f'href="/mesas/salon/?mesa={self.mesa.pk}#salon"')
+
+    def test_en_el_armado_todo_vuelve_al_mismo_lugar(self):
+        respuesta = self.client.get(reverse('mesas:armar'))
+        self.assertContains(respuesta, f'href="/mesas/salon/armar/?mesa={self.mesa.pk}#controles"')
+        respuesta = self.client.post(reverse('mesas:nuevo_elemento'), {'tipo': 'columna'})
+        self.assertTrue(respuesta['Location'].endswith('#controles'))
+        elemento = ElementoPlano.objects.get()
+        respuesta = self.client.post(reverse('mesas:armar_elemento', args=[elemento.pk]), {'accion': 'quitar'})
+        self.assertEqual(respuesta['Location'], reverse('mesas:armar') + '#controles')
+
+    def test_el_aviso_de_mover_aparece_en_la_barra_una_sola_vez(self):
+        Mesa.objects.create(numero=2, capacidad=4)
+        respuesta = self.client.post(
+            reverse('mesas:armar_mesa', args=[self.mesa.pk]), {'accion': 'derecha'}, follow=True,
+        )
+        self.assertContains(respuesta, 'plano-barra-aviso--error', count=1)
+        self.assertContains(respuesta, 'no puede ir ahí', count=1)
+
+
+class VerCuentaDesdeMesasTest(TestCase):
+    """Botón «Ver cuenta» al lado de «Tomar pedido», solo para mesas ocupadas."""
+
+    def setUp(self):
+        self.libre = Mesa.objects.create(numero=1, capacidad=4)
+        self.ocupada = Mesa.objects.create(numero=2, capacidad=4)
+        ubicar_clientes(self.ocupada, 3)
+        self.cerrada = Mesa.objects.create(numero=3, capacidad=4, abierta=False)
+
+    @CON_PEDIDOS
+    def test_mesa_ocupada_ofrece_ver_cuenta_en_el_detalle_y_en_el_plano(self):
+        enlace = f'href="/pedidos/cuenta/?mesa={self.ocupada.pk}"'
+        detalle = self.client.get(reverse('mesas:detalle', args=[self.ocupada.pk]))
+        self.assertContains(detalle, enlace)
+        self.assertContains(detalle, 'Ver cuenta')
+        plano = self.client.get(reverse('mesas:plano') + f'?mesa={self.ocupada.pk}')
+        self.assertContains(plano, enlace)
+
+    @CON_PEDIDOS
+    def test_mesa_libre_o_cerrada_no_ofrece_ver_cuenta(self):
+        for mesa in (self.libre, self.cerrada):
+            self.assertNotContains(self.client.get(reverse('mesas:detalle', args=[mesa.pk])), 'Ver cuenta')
+            self.assertNotContains(self.client.get(reverse('mesas:plano') + f'?mesa={mesa.pk}'), 'Ver cuenta')
+
+    @SIN_PEDIDOS
+    def test_sin_la_cuenta_de_pedidos_las_pantallas_cargan_igual(self):
+        detalle = self.client.get(reverse('mesas:detalle', args=[self.ocupada.pk]))
+        self.assertEqual(detalle.status_code, 200)
+        self.assertNotContains(detalle, 'Ver cuenta')
+        plano = self.client.get(reverse('mesas:plano') + f'?mesa={self.ocupada.pk}')
+        self.assertEqual(plano.status_code, 200)
+        self.assertNotContains(plano, 'Ver cuenta')
+
+    def test_con_las_rutas_reales_el_boton_lleva_a_la_cuenta(self):
+        respuesta = self.client.get(reverse('mesas:detalle', args=[self.ocupada.pk]))
+        self.assertContains(respuesta, f'href="{reverse("pedidos:cuenta")}?mesa={self.ocupada.pk}"')
+        cuenta = self.client.get(reverse('pedidos:cuenta') + f'?mesa={self.ocupada.pk}')
+        self.assertEqual(cuenta.status_code, 200)
+
+
+class ResumenDeLaMesaTest(TestCase):
+    """El panel del salón resume la mesa ocupada: personas, apertura, pedido y total."""
+
+    def setUp(self):
+        from decimal import Decimal
+        from platos.models import Plato
+        from pedidos.models import Pedido
+        self.mesa = Mesa.objects.create(numero=4, capacidad=4)
+        ubicar_clientes(self.mesa, 3)
+        self.mesa.refresh_from_db()
+        categoria = Plato.CATEGORIAS[0][0]
+        bife = Plato.objects.create(nombre='Bife de chorizo', categoria=categoria, precio=Decimal('31000'))
+        agua = Plato.objects.create(nombre='Agua con gas', categoria=categoria, precio=Decimal('4000'))
+        Pedido.objects.create(mesa=self.mesa, plato=bife, cantidad=1, precio_unitario=Decimal('31000'))
+        Pedido.objects.create(mesa=self.mesa, plato=agua, cantidad=2, precio_unitario=Decimal('4000'))
+
+    def ver(self, mesa):
+        return self.client.get(reverse('mesas:plano') + f'?mesa={mesa.pk}')
+
+    def test_muestra_estado_personas_y_apertura(self):
+        respuesta = self.ver(self.mesa)
+        self.assertContains(respuesta, '>Ocupada</span>')
+        self.assertContains(respuesta, '3 personas')
+        self.assertContains(respuesta, 'Apertura: ')
+        self.assertContains(respuesta, ' min</span>')
+
+    def test_tiempo_en_horas_cuando_pasa_la_hora(self):
+        from datetime import timedelta
+        from django.utils import timezone
+        Mesa.objects.filter(pk=self.mesa.pk).update(ocupada_desde=timezone.now() - timedelta(minutes=65))
+        self.assertContains(self.ver(self.mesa), '1 h 05 min')
+
+    def test_muestra_lo_que_pidio_y_el_total(self):
+        respuesta = self.ver(self.mesa)
+        self.assertContains(respuesta, 'Resumen de pedido')
+        self.assertContains(respuesta, 'Bife de chorizo')
+        self.assertContains(respuesta, '2x')
+        self.assertContains(respuesta, '$ 39.000')
+
+    def test_mesa_ocupada_sin_pedidos(self):
+        otra = Mesa.objects.create(numero=5, capacidad=2)
+        ubicar_clientes(otra, 2)
+        self.assertContains(self.ver(otra), 'Todavía no pidieron nada.')
+
+    def test_pedidos_de_una_visita_anterior_no_aparecen(self):
+        from mesas.servicios import liberar_mesa
+        liberar_mesa(self.mesa)
+        ubicar_clientes(self.mesa, 2)
+        respuesta = self.ver(self.mesa)
+        self.assertNotContains(respuesta, 'Bife de chorizo')
+        self.assertContains(respuesta, 'Todavía no pidieron nada.')
+
+    def test_sin_la_app_pedidos_el_salon_se_ve_igual(self):
+        import sys
+        from unittest import mock
+        with mock.patch.dict(sys.modules, {'pedidos.servicios': None}):
+            respuesta = self.ver(self.mesa)
+        self.assertEqual(respuesta.status_code, 200)
+        self.assertNotContains(respuesta, 'Resumen de pedido')
+        self.assertContains(respuesta, '3 personas')
+
+    def test_mesa_libre_no_muestra_resumen(self):
+        libre = Mesa.objects.create(numero=6, capacidad=4)
+        self.assertNotContains(self.ver(libre), 'Resumen de pedido')
+
+
+class ResumenDeLaMesaCasosTest(TestCase):
+    """Casos límite del resumen: otro día, sillas extra, sin precio, nombres largos, muchas líneas."""
+
+    def setUp(self):
+        from decimal import Decimal
+        from platos.models import Plato
+        self.Decimal = Decimal
+        self.Plato = Plato
+        self.mesa = Mesa.objects.create(numero=8, capacidad=4)
+        ubicar_clientes(self.mesa, 5, 1)
+        self.mesa.refresh_from_db()
+        self.categoria = Plato.CATEGORIAS[0][0]
+
+    def pedir(self, nombre, cantidad=1, precio='1000'):
+        from pedidos.models import Pedido
+        plato = self.Plato.objects.create(nombre=nombre, categoria=self.categoria, precio=self.Decimal('1000'))
+        return Pedido.objects.create(
+            mesa=self.mesa, plato=plato, cantidad=cantidad,
+            precio_unitario=None if precio is None else self.Decimal(precio),
+        )
+
+    def ver(self):
+        return self.client.get(reverse('mesas:plano') + f'?mesa={self.mesa.pk}')
+
+    def test_sillas_extra_aparecen(self):
+        self.assertContains(self.ver(), '5 personas · cuadrada, 4 sillas + 1 extra')
+
+    def test_apertura_de_otro_dia_muestra_la_fecha(self):
+        from datetime import timedelta
+        from django.utils import timezone
+        hace_dos_dias = timezone.now() - timedelta(days=2)
+        Mesa.objects.filter(pk=self.mesa.pk).update(ocupada_desde=hace_dos_dias)
+        esperado = timezone.localtime(hace_dos_dias).strftime('%d/%m %H:%M')
+        respuesta = self.ver()
+        self.assertContains(respuesta, f'Apertura: {esperado}')
+        self.assertContains(respuesta, ' h ')
+
+    def test_apertura_de_hoy_muestra_solo_la_hora(self):
+        from django.utils import timezone
+        esperado = timezone.localtime(self.mesa.ocupada_desde).strftime('%H:%M')
+        self.assertContains(self.ver(), f'Apertura: {esperado}</span>')
+
+    def test_plato_sin_precio_avisa(self):
+        self.pedir('Locro', precio=None)
+        self.pedir('Flan', precio='2500')
+        respuesta = self.ver()
+        self.assertContains(respuesta, 'Sin precio')
+        self.assertContains(respuesta, 'Hay platos sin precio')
+        self.assertContains(respuesta, '$ 2.500')
+
+    def test_muchas_lineas_y_nombres_largos(self):
+        largo = 'Milanesa napolitana de pollo o ternera con papas fritas y ensalada mixta'
+        self.pedir(largo, cantidad=3, precio='23500')
+        for numero in range(12):
+            self.pedir(f'Bebida {numero}', precio='4000')
+        respuesta = self.ver()
+        self.assertContains(respuesta, largo)
+        self.assertContains(respuesta, '3x')
+        self.assertContains(respuesta, '$ 70.500')
+        self.assertContains(respuesta, '$ 118.500')  # 70.500 + 12 x 4.000
+
+    def test_liberada_y_vuelta_a_ocupar_empieza_de_cero(self):
+        from mesas.servicios import liberar_mesa
+        self.pedir('Flan', precio='2500')
+        liberar_mesa(self.mesa)
+        ubicar_clientes(self.mesa, 2)
+        respuesta = self.ver()
+        self.assertNotContains(respuesta, 'Flan')
+        self.assertContains(respuesta, 'Todavía no pidieron nada.')
+
+    def test_mesa_cerrada_y_libre_no_cambian(self):
+        cerrada = Mesa.objects.create(numero=9, capacidad=2, abierta=False)
+        libre = Mesa.objects.create(numero=10, capacidad=2)
+        r1 = self.client.get(reverse('mesas:plano') + f'?mesa={cerrada.pk}')
+        r2 = self.client.get(reverse('mesas:plano') + f'?mesa={libre.pk}')
+        self.assertContains(r1, 'Esta mesa está cerrada')
+        self.assertNotContains(r1, '>Ocupada</span>')
+        self.assertContains(r2, 'Ubicar clientes')
+        self.assertNotContains(r2, 'Resumen de pedido')
+
+    def test_mesa_inexistente_no_rompe(self):
+        respuesta = self.client.get(reverse('mesas:plano') + '?mesa=99999')
+        self.assertEqual(respuesta.status_code, 200)
+        self.assertNotContains(respuesta, 'Resumen de pedido')
+
+    def test_el_estilo_se_pide_con_version(self):
+        self.assertContains(self.ver(), 'mesas/plano.css?v=2')
