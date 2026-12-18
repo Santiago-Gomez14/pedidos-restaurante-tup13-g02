@@ -32,6 +32,7 @@ class Pedido(models.Model):
         default=Estado.PENDIENTE,
     )
     creado = models.DateTimeField('creado', auto_now_add=True)
+    ocupada_desde = models.DateTimeField(null=True, blank=True, editable=False)
     precio_unitario = models.DecimalField(
         'precio unitario aplicado', max_digits=14, decimal_places=2, null=True, blank=True,
     )
@@ -65,8 +66,12 @@ class Pedido(models.Model):
 
     @property
     def es_de_la_ocupacion_actual(self):
-        desde = self.mesa.ocupada_desde
-        return desde is not None and self.creado >= desde
+        return self.ocupada_desde is not None and self.ocupada_desde == self.mesa.ocupada_desde
+
+    @property
+    def clave_visita(self):
+        # Los pedidos históricos sin hora de ocupación conservan tarjetas individuales.
+        return self.mesa_id, self.ocupada_desde if self.ocupada_desde is not None else self.pk
 
     @property
     def subtotal(self):

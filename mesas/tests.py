@@ -995,15 +995,14 @@ class ResumenDeLaMesaTest(TestCase):
     def setUp(self):
         from decimal import Decimal
         from platos.models import Plato
-        from pedidos.models import Pedido
+        from pedidos.servicios import crear_pedidos
         self.mesa = Mesa.objects.create(numero=4, capacidad=4)
         ubicar_clientes(self.mesa, 3)
         self.mesa.refresh_from_db()
         categoria = Plato.CATEGORIAS[0][0]
         bife = Plato.objects.create(nombre='Bife de chorizo', categoria=categoria, precio=Decimal('31000'))
         agua = Plato.objects.create(nombre='Agua con gas', categoria=categoria, precio=Decimal('4000'))
-        Pedido.objects.create(mesa=self.mesa, plato=bife, cantidad=1, precio_unitario=Decimal('31000'))
-        Pedido.objects.create(mesa=self.mesa, plato=agua, cantidad=2, precio_unitario=Decimal('4000'))
+        crear_pedidos(self.mesa, {bife.pk: 1, agua.pk: 2})
 
     def ver(self, mesa):
         return self.client.get(reverse('mesas:plano') + f'?mesa={mesa.pk}')
@@ -1072,7 +1071,7 @@ class ResumenDeLaMesaCasosTest(TestCase):
         from pedidos.models import Pedido
         plato = self.Plato.objects.create(nombre=nombre, categoria=self.categoria, precio=self.Decimal('1000'))
         return Pedido.objects.create(
-            mesa=self.mesa, plato=plato, cantidad=cantidad,
+            mesa=self.mesa, ocupada_desde=self.mesa.ocupada_desde, plato=plato, cantidad=cantidad,
             precio_unitario=None if precio is None else self.Decimal(precio),
         )
 
