@@ -26,18 +26,18 @@ def lista(request):
     else:
         pedidos = pedidos.exclude(estado=Pedido.Estado.ENTREGADO)
 
-    en_curso = Pedido.objects.exclude(estado=Pedido.Estado.ENTREGADO).values_list('estado', 'mesa_id')
-    mesas_por_estado = {}
-    for estado, mesa_id in en_curso:
-        mesas_por_estado.setdefault(estado, set()).add(mesa_id)
+    en_curso = Pedido.objects.exclude(estado=Pedido.Estado.ENTREGADO).only('estado', 'mesa_id', 'ocupada_desde')
+    visitas_por_estado = {}
+    for pedido in en_curso:
+        visitas_por_estado.setdefault(pedido.estado, set()).add(pedido.clave_visita)
     return render(request, 'pedidos/lista.html', {
         'pedidos': pedidos,
         'tarjetas': servicios.comandas_por_mesa(pedidos),
         'estados': [
-            (valor, etiqueta, len(mesas_por_estado.get(valor, ())))
+            (valor, etiqueta, len(visitas_por_estado.get(valor, ())))
             for valor, etiqueta in Pedido.Estado.choices
         ],
-        'en_curso': len({mesa_id for _, mesa_id in en_curso}),
+        'en_curso': len({pedido.clave_visita for pedido in en_curso}),
         'estado_elegido': estado_elegido,
     })
 
@@ -170,17 +170,14 @@ def _procesar_carta(datos, pedido, contexto):
 
 @require_http_methods(['POST'])
 def avanzar_grupo(request):
-    """Avanza juntos los platos de una mesa que están en el mismo estado (un botón por grupo)."""
+    """Avanza los platos seleccionados de la misma visita y estado."""
     desde = request.POST.get('desde', '')
-    ids = [valor for valor in request.POST.getlist('pedidos') if valor.isascii() and valor.isdecimal()]
-    pedidos = Pedido.objects.filter(pk__in=ids, estado=desde).select_related('plato')
-    avanzados = []
-    for pedido in pedidos:
-        try:
-            servicios.avanzar_estado(pedido, desde=desde)
-        except ValidationError:
-            continue
-        avanzados.append(pedido)
+    ids = [valor for valor in request.POST.getlist('pedidos') if valor.isascii() and valor.isdecimal() and len(valor) <= 19]
+    try:
+        avanzados = servicios.avanzar_grupo(ids, desde)
+    except ValidationError as error:
+        messages.error(request, error.messages[0])
+        return redirect('pedidos:lista')
     if avanzados:
         estado = avanzados[0].get_estado_display()
         if len(avanzados) == 1:

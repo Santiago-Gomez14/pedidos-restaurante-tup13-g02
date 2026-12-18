@@ -2,6 +2,7 @@ from decimal import Decimal
 from io import StringIO
 from unittest import skipUnless
 
+from django.contrib.auth import get_user_model
 from django.core.exceptions import ValidationError
 from django.core.management import call_command
 from django.test import TestCase
@@ -526,7 +527,7 @@ class CartaConPlatosPausadosTest(DatosDePrueba):
 
 
 class CocinaPorMesaTest(DatosDePrueba):
-    """La cocina muestra una tarjeta por mesa, con los platos agrupados por estado."""
+    """La cocina muestra una tarjeta por visita, con los platos agrupados por estado."""
 
     def test_los_platos_de_una_mesa_van_en_una_tarjeta(self):
         crear_pedidos(self.mesa, {self.ravioles.pk: 1, self.flan.pk: 2})
@@ -544,6 +545,42 @@ class CocinaPorMesaTest(DatosDePrueba):
         })
         self.assertRedirects(respuesta, reverse('pedidos:lista'))
         self.assertEqual(set(Pedido.objects.values_list('estado', flat=True)), {'en_preparacion'})
+
+    def test_tres_visitas_de_la_misma_mesa_conservan_sus_comandas(self):
+        primera = crear_pedidos(self.mesa, {self.ravioles.pk: 1, self.flan.pk: 1})
+        liberar_mesa(self.mesa)
+        ubicar_clientes(self.mesa, 2)
+        segunda = crear_pedidos(self.mesa, {self.flan.pk: 1})
+        liberar_mesa(self.mesa)
+        ubicar_clientes(self.mesa, 2)
+        tercera = crear_pedidos(self.mesa, {self.ravioles.pk: 2})
+
+        cocina = self.client.get(reverse('pedidos:lista'))
+        tarjetas = cocina.context['tarjetas']
+        self.assertContains(cocina, '<article class="card cocina-tarjeta', count=3)
+        self.assertEqual(cocina.context['en_curso'], 3)
+        self.assertIn(('pendiente', 'Pendiente', 3), cocina.context['estados'])
+        self.assertEqual([tarjeta['actual'] for tarjeta in tarjetas], [False, False, True])
+        self.assertEqual([tarjeta['grupos'][0]['pedidos'] for tarjeta in tarjetas], [primera, segunda, tercera])
+
+        self.client.post(reverse('pedidos:avanzar_grupo'), {
+            'desde': 'pendiente', 'pedidos': [pedido.pk for pedido in tarjetas[0]['grupos'][0]['pedidos']],
+        })
+        self.assertEqual(
+            list(Pedido.objects.order_by('pk').values_list('estado', flat=True)),
+            ['en_preparacion', 'en_preparacion', 'pendiente', 'pendiente'],
+        )
+
+    def test_rechaza_una_seleccion_que_mezcla_visitas(self):
+        anterior = crear_pedidos(self.mesa, {self.ravioles.pk: 1})[0]
+        liberar_mesa(self.mesa)
+        ubicar_clientes(self.mesa, 2)
+        actual = crear_pedidos(self.mesa, {self.flan.pk: 1})[0]
+        respuesta = self.client.post(reverse('pedidos:avanzar_grupo'), {
+            'desde': 'pendiente', 'pedidos': [anterior.pk, actual.pk],
+        }, follow=True)
+        self.assertContains(respuesta, 'Elegí platos de una misma visita.')
+        self.assertEqual(set(Pedido.objects.values_list('estado', flat=True)), {'pendiente'})
 
     def test_doble_toque_no_saltea_estados(self):
         pedidos = crear_pedidos(self.mesa, {self.ravioles.pk: 1})
@@ -582,3 +619,58 @@ class CocinaPorMesaTest(DatosDePrueba):
             'desde': 'pendiente', 'pedidos': [p.pk for p in dos],
         }, follow=True)
         self.assertContains(respuesta, '2 platos pasaron a &quot;En preparación&quot;')
+
+
+class PedidoAdminTest(DatosDePrueba):
+    def setUp(self):
+        super().setUp()
+        usuario = get_user_model().objects.create_superuser(username='staff')
+        self.client.force_login(usuario)
+        self.alta = reverse('admin:pedidos_pedido_add')
+        self.datos = {
+            'mesa': self.mesa.pk,
+            'plato': self.ravioles.pk,
+            'cantidad': 2,
+            'estado': Pedido.Estado.PENDIENTE,
+        }
+
+    def test_alta_rechaza_mesas_no_ocupadas_y_platos_pausados(self):
+        for mesa in (self.mesa_cerrada, self.mesa_sin_clientes):
+            with self.subTest(mesa=mesa):
+                respuesta = self.client.post(self.alta, {**self.datos, 'mesa': mesa.pk})
+                self.assertIn('mesa', respuesta.context['adminform'].form.errors)
+        respuesta = self.client.post(self.alta, {**self.datos, 'plato': self.no_disponible.pk})
+        self.assertIn('plato', respuesta.context['adminform'].form.errors)
+        self.assertFalse(Pedido.objects.exists())
+
+    def test_alta_empieza_en_pendiente_y_guarda_el_precio_y_la_visita(self):
+        respuesta = self.client.post(self.alta, {**self.datos, 'estado': Pedido.Estado.ENTREGADO})
+        self.assertContains(respuesta, 'Un pedido nuevo debe empezar en Pendiente.')
+        self.assertFalse(Pedido.objects.exists())
+
+        respuesta = self.client.post(self.alta, self.datos)
+        self.assertRedirects(respuesta, reverse('admin:pedidos_pedido_changelist'))
+        pedido = Pedido.objects.get()
+        self.assertEqual(pedido.estado, Pedido.Estado.PENDIENTE)
+        self.assertEqual(pedido.ocupada_desde, self.mesa.ocupada_desde)
+        self.assertEqual(pedido.precio_unitario, self.ravioles.precio)
+
+    def test_edicion_solo_avanza_un_estado_y_conserva_mesa_y_plato(self):
+        pedido = crear_pedidos(self.mesa, {self.ravioles.pk: 1})[0]
+        cambio = reverse('admin:pedidos_pedido_change', args=[pedido.pk])
+        respuesta = self.client.post(cambio, {**self.datos, 'estado': Pedido.Estado.ENTREGADO})
+        self.assertContains(respuesta, 'El pedido solo puede pasar al siguiente estado.')
+        pedido.refresh_from_db()
+        self.assertEqual(pedido.estado, Pedido.Estado.PENDIENTE)
+
+        respuesta = self.client.post(cambio, {
+            **self.datos, 'estado': Pedido.Estado.EN_PREPARACION,
+            'mesa': self.mesa_cerrada.pk, 'plato': self.flan.pk,
+        })
+        self.assertRedirects(respuesta, reverse('admin:pedidos_pedido_changelist'))
+        pedido.refresh_from_db()
+        self.assertEqual(pedido.estado, Pedido.Estado.EN_PREPARACION)
+        self.assertEqual((pedido.mesa, pedido.plato), (self.mesa, self.ravioles))
+
+        respuesta = self.client.post(cambio, self.datos)
+        self.assertContains(respuesta, 'El pedido solo puede pasar al siguiente estado.')

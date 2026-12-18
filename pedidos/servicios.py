@@ -18,10 +18,16 @@ def validar_mesa(mesa):
         raise ValidationError(f'La {mesa} está cerrada: no recibe pedidos.')
     if not mesa.ocupada:
         raise ValidationError(f'Primero ubicá a los clientes de la {mesa} en el salón.')
+    if mesa.ocupada_desde is None:
+        raise ValidationError(f'No se pudo identificar la ocupación de la {mesa}.')
 
 
+@transaction.atomic
 def crear_pedidos(mesa, cantidades):
-    validar_mesa(mesa)
+    mesa_actual = Mesa.objects.select_for_update().filter(pk=mesa.pk).first() if mesa else None
+    validar_mesa(mesa_actual)
+    if mesa.ocupada_desde != mesa_actual.ocupada_desde:
+        raise ValidationError(f'Cambió el grupo de la {mesa}.')
 
     if any(cantidad < 0 for cantidad in cantidades.values()):
         raise ValidationError('Las cantidades no pueden ser negativas.')
@@ -41,13 +47,18 @@ def crear_pedidos(mesa, cantidades):
         raise ValidationError('Hay platos que ya no existen en el menú.')
 
     pedidos = []
-    with transaction.atomic():
-        for plato_id, cantidad in elegidos.items():
-            plato = platos_por_id[plato_id]
-            pedido = Pedido(mesa=mesa, plato=plato, cantidad=cantidad, precio_unitario=plato.precio)
-            pedido.full_clean()
-            pedido.save()
-            pedidos.append(pedido)
+    for plato_id, cantidad in elegidos.items():
+        plato = platos_por_id[plato_id]
+        pedido = Pedido(
+            mesa=mesa_actual,
+            ocupada_desde=mesa_actual.ocupada_desde,
+            plato=plato,
+            cantidad=cantidad,
+            precio_unitario=plato.precio,
+        )
+        pedido.full_clean()
+        pedido.save()
+        pedidos.append(pedido)
     return pedidos
 
 
@@ -76,6 +87,7 @@ def confirmar_borrador(mesa, datos):
     for numero, linea in enumerate(resumen):
         pedido = Pedido(
             mesa=mesa_actual,
+            ocupada_desde=mesa_actual.ocupada_desde,
             plato=linea.plato,
             cantidad=linea.datos['cantidad'],
             precio_unitario=linea.precio_unitario,
@@ -109,12 +121,26 @@ def avanzar_estado(pedido, desde=None):
     return pedido
 
 
+@transaction.atomic
+def avanzar_grupo(ids, desde):
+    pedidos = list(Pedido.objects.filter(pk__in=ids))
+    if len({pedido.clave_visita for pedido in pedidos}) > 1:
+        raise ValidationError('Elegí platos de una misma visita.')
+    avanzados = []
+    for pedido in pedidos:
+        try:
+            avanzados.append(avanzar_estado(pedido, desde=desde))
+        except ValidationError:
+            continue
+    return avanzados
+
+
 def pedidos_de_la_visita(mesa):
     if mesa is None or mesa.ocupada_desde is None:
         return Pedido.objects.none()
     return (
         Pedido.objects
-        .filter(mesa=mesa, creado__gte=mesa.ocupada_desde)
+        .filter(mesa=mesa, ocupada_desde=mesa.ocupada_desde)
         .select_related('plato')
         .order_by('creado')
     )
@@ -151,8 +177,7 @@ def comandas_por_mesa(pedidos):
     tarjetas = {}
     for pedido in pedidos:
         actual = pedido.es_de_la_ocupacion_actual
-        clave = (pedido.mesa_id, actual)
-        tarjeta = tarjetas.setdefault(clave, {
+        tarjeta = tarjetas.setdefault(pedido.clave_visita, {
             'mesa': pedido.mesa, 'actual': actual, 'desde': pedido.creado, 'grupos': {}, 'alergia': False,
         })
         tarjeta['desde'] = min(tarjeta['desde'], pedido.creado)
