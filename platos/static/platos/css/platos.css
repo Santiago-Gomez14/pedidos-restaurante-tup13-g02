@@ -95,6 +95,8 @@
     border: 1px solid #dce5ee;
     border-radius: 0.7rem;
     overflow: hidden;
+    min-width: 240px;
+    flex-shrink: 0;
 }
 
 .platos-buscador-grupo .input-group-text,
