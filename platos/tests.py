@@ -9,7 +9,7 @@ from django.db.models import ProtectedError
 from django.test import TestCase
 from django.urls import reverse
 from .models import OpcionPlato, Plato
-from .servicios import eliminar_plato, menu_disponible
+from .servicios import eliminar_plato, menu_disponible, menu_para_mozo, platos_no_disponibles
 
 
 class PlatoModelTests(TestCase):
@@ -357,3 +357,46 @@ class CargarDemoTests(TestCase):
         self.assertFalse(con_queso.activa)
         self.assertEqual(pendiente.recargo, Decimal('5500.00'))
         self.assertTrue(pendiente.activa)
+
+
+class DisponibleDesdeLaListaTest(TestCase):
+    def setUp(self):
+        self.plato = Plato.objects.create(
+            nombre='Ravioles de ricota',
+            categoria='pastas',
+            precio=Decimal('8900.00'),
+            activo=True,
+        )
+
+    def test_la_lista_muestra_el_interruptor(self):
+        respuesta = self.client.get(reverse('platos:lista'))
+        self.assertContains(respuesta, 'role="switch"')
+        self.assertContains(respuesta, 'aria-checked="true"')
+        self.assertContains(respuesta, 'Disponible')
+
+    def test_pausar_vuelve_a_la_misma_fila_de_la_lista(self):
+        siguiente = f"{reverse('platos:lista')}?categoria=pastas#plato-{self.plato.pk}"
+        respuesta = self.client.post(
+            reverse('platos:toggle_activo', args=[self.plato.pk]), {'siguiente': siguiente},
+        )
+        self.assertRedirects(respuesta, siguiente, fetch_redirect_response=False)
+        self.plato.refresh_from_db()
+        self.assertFalse(self.plato.activo)
+        lista = self.client.get(reverse('platos:lista'))
+        self.assertContains(lista, 'No disponible')
+        self.assertContains(lista, 'platos-fila-pausada')
+        self.assertContains(lista, 'aria-checked="false"')
+
+    def test_un_sitio_externo_vuelve_a_la_lista(self):
+        respuesta = self.client.post(
+            reverse('platos:toggle_activo', args=[self.plato.pk]), {'siguiente': 'https://otro-sitio.com/'},
+        )
+        self.assertRedirects(respuesta, reverse('platos:lista'), fetch_redirect_response=False)
+
+    def test_menu_para_mozo_incluye_los_pausados(self):
+        Plato.objects.create(nombre='Flan casero', categoria='postres', precio=Decimal('3000.00'), activo=False)
+        nombres_mozo = [p.nombre for _, platos in menu_para_mozo() for p in platos]
+        nombres_carta = [p.nombre for _, platos in menu_disponible() for p in platos]
+        self.assertIn('Flan casero', nombres_mozo)
+        self.assertNotIn('Flan casero', nombres_carta)
+        self.assertEqual(platos_no_disponibles(), ['Flan casero'])
